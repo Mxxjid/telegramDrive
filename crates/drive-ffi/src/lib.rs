@@ -22,20 +22,20 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, Clone, Error, uniffi::Error)]
 pub enum FfiDriveError {
-    #[error("storage error: {message}")]
-    Storage { message: String },
+    #[error("storage error: {detail}")]
+    Storage { detail: String },
 
-    #[error("crypto error: {message}")]
-    Crypto { message: String },
+    #[error("crypto error: {detail}")]
+    Crypto { detail: String },
 
-    #[error("invalid input: {message}")]
-    InvalidInput { message: String },
+    #[error("invalid input: {detail}")]
+    InvalidInput { detail: String },
 
-    #[error("not found: {message}")]
-    NotFound { message: String },
+    #[error("not found: {detail}")]
+    NotFound { detail: String },
 
-    #[error("network error: {message}")]
-    Network { message: String },
+    #[error("network error: {detail}")]
+    Network { detail: String },
 
     #[error("authentication required")]
     AuthRequired,
@@ -46,22 +46,22 @@ pub enum FfiDriveError {
     #[error("transfer cancelled")]
     TransferCancelled,
 
-    #[error("internal error: {message}")]
-    Internal { message: String },
+    #[error("internal error: {detail}")]
+    Internal { detail: String },
 }
 
 impl From<DriveError> for FfiDriveError {
     fn from(err: DriveError) -> Self {
         match err {
-            DriveError::Storage(message) => Self::Storage { message },
-            DriveError::Crypto(message) => Self::Crypto { message },
-            DriveError::InvalidInput(message) => Self::InvalidInput { message },
-            DriveError::NotFound(message) => Self::NotFound { message },
-            DriveError::Network(message) => Self::Network { message },
+            DriveError::Storage(detail) => Self::Storage { detail },
+            DriveError::Crypto(detail) => Self::Crypto { detail },
+            DriveError::InvalidInput(detail) => Self::InvalidInput { detail },
+            DriveError::NotFound(detail) => Self::NotFound { detail },
+            DriveError::Network(detail) => Self::Network { detail },
             DriveError::AuthRequired => Self::AuthRequired,
             DriveError::FloodWait { seconds } => Self::FloodWait { seconds },
             DriveError::TransferCancelled => Self::TransferCancelled,
-            DriveError::Internal(message) => Self::Internal { message },
+            DriveError::Internal(detail) => Self::Internal { detail },
         }
     }
 }
@@ -432,11 +432,11 @@ impl DriveEngine {
         let dir = PathBuf::from(data_dir.trim());
         if dir.as_os_str().is_empty() {
             return Err(FfiDriveError::InvalidInput {
-                message: "data_dir must not be empty".into(),
+                detail: "data_dir must not be empty".into(),
             });
         }
         std::fs::create_dir_all(&dir).map_err(|e| FfiDriveError::Storage {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
 
         let db_path = dir.join("drive.db");
@@ -484,17 +484,17 @@ impl DriveEngine {
         if let Some(ref cfg) = config {
             if cfg.host.trim().is_empty() {
                 return Err(FfiDriveError::InvalidInput {
-                    message: "proxy host must not be empty".into(),
+                    detail: "proxy host must not be empty".into(),
                 });
             }
             if cfg.port == 0 {
                 return Err(FfiDriveError::InvalidInput {
-                    message: "proxy port must be greater than zero".into(),
+                    detail: "proxy port must be greater than zero".into(),
                 });
             }
         }
         let mut guard = self.proxy_config.lock().map_err(|_| FfiDriveError::Internal {
-            message: "proxy mutex poisoned".into(),
+            detail: "proxy mutex poisoned".into(),
         })?;
         *guard = config.map(Into::into);
         Ok(())
@@ -519,7 +519,7 @@ impl DriveEngine {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(FfiDriveError::InvalidInput {
-                message: "folder name must not be empty".into(),
+                detail: "folder name must not be empty".into(),
             });
         }
         let now = current_timestamp_secs();
@@ -578,7 +578,7 @@ impl DriveEngine {
             (None, None) => None,
             _ => {
                 return Err(FfiDriveError::InvalidInput {
-                    message: "both custom_api_id and custom_api_hash must be supplied together"
+                    detail: "both custom_api_id and custom_api_hash must be supplied together"
                         .into(),
                 });
             }
@@ -740,12 +740,12 @@ impl DriveEngine {
     ) -> Result<FfiTransferTask, FfiDriveError> {
         if encrypt_vault {
             return Err(FfiDriveError::InvalidInput {
-                message: "Vault encryption requires an unlocked Vault passphrase (Phase 4)".into(),
+                detail: "Vault encryption requires an unlocked Vault passphrase (Phase 4)".into(),
             });
         }
         let path = PathBuf::from(local_path.trim());
         let meta = std::fs::metadata(&path).map_err(|e| FfiDriveError::Storage {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
         let file_name = path
             .file_name()
@@ -790,7 +790,7 @@ impl DriveEngine {
             .db
             .get_file(&file_id)?
             .ok_or_else(|| FfiDriveError::NotFound {
-                message: format!("file not found: {file_id}"),
+                detail: format!("file not found: {file_id}"),
             })?;
         let now = current_timestamp_secs();
         let task = TransferTask {
