@@ -16,3 +16,18 @@ val RoseError = Color(0xFFF43F5E)
 val TextPrimary = Color(0xFFF4F4F5)
 val TextSecondary = Color(0xFFA1A1AA)
 val TextMuted = Color(0xFF71717A)
+
+// Crisp Light palette tokens.
+val LightBase = Color(0xFFF5F6FA)
+val LightCard = Color(0xFFFFFFFF)
+val LightSurface = Color(0xFFEEF0F6)
+val LightBorder = Color(0xFFE2E5EE)
+
+val LightAccent = Color(0xFF0284C7)
+val LightSuccess = Color(0xFF059669)
+val LightWarning = Color(0xFFD97706)
+val LightError = Color(0xFFE11D48)
+
+val LightTextPrimary = Color(0xFF111827)
+val LightTextSecondary = Color(0xFF64748B)
+val LightTextMuted = Color(0xFF94A3B8)

@@ -54,18 +54,8 @@ import com.mxxjid.telegramdrive.core.transfer.TransferDir
 import com.mxxjid.telegramdrive.core.transfer.TransferState
 import com.mxxjid.telegramdrive.core.transfer.TransferUiItem
 import com.mxxjid.telegramdrive.ui.components.EmptyStateCard
-import com.mxxjid.telegramdrive.ui.theme.AmberWarning
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
-import com.mxxjid.telegramdrive.ui.theme.RoseError
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 import com.mxxjid.telegramdrive.ui.util.Formatters
 import kotlinx.coroutines.delay
 
@@ -99,7 +89,7 @@ fun TransfersTabScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBase)
+            .background(DriveTheme.colors.background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -110,12 +100,12 @@ fun TransfersTabScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Transfers", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                Text("Transfers", style = MaterialTheme.typography.headlineSmall, color = DriveTheme.colors.textPrimary)
                 if (completed.isNotEmpty()) {
                     TextButton(onClick = onClearCompleted) {
-                        Icon(Icons.Rounded.ClearAll, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.ClearAll, contentDescription = null, tint = DriveTheme.colors.accent, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clear Completed", color = ElectricCyan)
+                        Text("Clear Completed", color = DriveTheme.colors.accent)
                     }
                 }
             }
@@ -127,15 +117,15 @@ fun TransfersTabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(InteractiveSurface)
-                        .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                        .background(DriveTheme.colors.surface)
+                        .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(lastNotice, style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                    Text(lastNotice, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.textPrimary, modifier = Modifier.weight(1f))
                     IconButton(onClick = onClearNotice, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = TextSecondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = DriveTheme.colors.textSecondary, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -212,7 +202,7 @@ private fun SectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleSmall.merge(TabularNumStyle),
-        color = TextSecondary,
+        color = DriveTheme.colors.textSecondary,
         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
     )
 }
@@ -237,11 +227,11 @@ private fun TransferRowCard(
         label = "transfer-progress",
     )
     val accent = when (item.status) {
-        TransferState.Running -> ElectricCyan
-        TransferState.Completed -> EmeraldSuccess
-        TransferState.RateLimited, TransferState.Paused -> AmberWarning
-        TransferState.Failed, TransferState.Cancelled -> RoseError
-        TransferState.Queued -> TextSecondary
+        TransferState.Running -> DriveTheme.colors.accent
+        TransferState.Completed -> DriveTheme.colors.success
+        TransferState.RateLimited, TransferState.Paused -> DriveTheme.colors.warning
+        TransferState.Failed, TransferState.Cancelled -> DriveTheme.colors.error
+        TransferState.Queued -> DriveTheme.colors.textSecondary
     }
     val statusIcon = when (item.status) {
         TransferState.Completed -> Icons.Rounded.CheckCircle
@@ -254,8 +244,8 @@ private fun TransferRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(16.dp))
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +263,7 @@ private fun TransferRowCard(
                 Text(
                     text = item.fileName,
                     style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
+                    color = DriveTheme.colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -297,7 +287,7 @@ private fun TransferRowCard(
                 Text(
                     text = metaText,
                     style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                    color = if (item.status == TransferState.RateLimited) AmberWarning else TextMuted,
+                    color = if (item.status == TransferState.RateLimited) DriveTheme.colors.warning else DriveTheme.colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -306,23 +296,23 @@ private fun TransferRowCard(
             when (item.status) {
                 TransferState.Running, TransferState.Queued -> {
                     IconButton(onClick = onPause, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = DriveTheme.colors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = RoseError, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = DriveTheme.colors.error, modifier = Modifier.size(18.dp))
                     }
                 }
                 TransferState.Paused -> {
                     IconButton(onClick = onResume, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = DriveTheme.colors.accent, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = RoseError, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = DriveTheme.colors.error, modifier = Modifier.size(18.dp))
                     }
                 }
                 TransferState.Failed, TransferState.Cancelled, TransferState.RateLimited -> {
                     IconButton(onClick = onRetry, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = DriveTheme.colors.accent, modifier = Modifier.size(18.dp))
                     }
                 }
                 TransferState.Completed -> {}
@@ -334,7 +324,7 @@ private fun TransferRowCard(
             LinearProgressIndicator(
                 progress = { progress },
                 color = accent,
-                trackColor = InteractiveSurface,
+                trackColor = DriveTheme.colors.surface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)

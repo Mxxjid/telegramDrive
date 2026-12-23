@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use drive_core::{
-    current_timestamp_secs, encrypt_stream, encrypted_file_size, generate_salt, ChunkManifest,
-    ChunkPart, Database, DriveError, FileNode, MediaFilter, MediaStreamReader, ProgressCallback,
-    RemoteFileEntry, SchedulerConfig, StorageSource, TelegramGateway, TransferDirection,
-    TransferScheduler, TransferStatus, TransferTask, UploadedFile, VaultSession, VaultStatus,
-    HEADER_SIZE, TAG_SIZE,
+    current_timestamp_secs, decode_vault_caption, encrypt_stream, encode_vault_caption,
+    encrypted_file_size, generate_salt, is_valid_image_bytes, ChunkManifest, ChunkPart, Database,
+    DriveError, FileNode, MediaFilter, MediaStreamReader, ProgressCallback, RemoteFileEntry,
+    SchedulerConfig, StorageSource, SyncEngine, TelegramGateway, TransferDirection,
+    TransferScheduler, TransferStatus, TransferTask, UploadedFile, VaultCaptionMeta, VaultSession,
+    VaultStatus, HEADER_SIZE, TAG_SIZE,
 };
 use uuid::Uuid;
 
@@ -17,6 +18,8 @@ use uuid::Uuid;
 struct InMemoryGateway {
     next_id: AtomicI64,
     blobs: Mutex<HashMap<i64, Vec<u8>>>,
+    captions: Mutex<HashMap<i64, Option<String>>>,
+    names: Mutex<HashMap<i64, String>>,
 }
 
 impl InMemoryGateway {
@@ -41,6 +44,7 @@ impl TelegramGateway for InMemoryGateway {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let len = data.len() as u64;
         self.blobs.lock().expect("lock").insert(id, data);
+        self.names.lock().expect("lock").insert(id, task.file_name.clone());
         on_progress(len);
         Ok(UploadedFile {
             telegram_chat_id: 0,
@@ -48,6 +52,21 @@ impl TelegramGateway for InMemoryGateway {
             telegram_file_unique_id: Some(format!("u-{id}")),
             size_bytes: len,
         })
+    }
+
+    async fn upload_file_with_caption(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        let uploaded = self.upload_file(task, source, on_progress).await?;
+        self.captions
+            .lock()
+            .expect("lock")
+            .insert(uploaded.telegram_message_id, caption.map(str::to_string));
+        Ok(uploaded)
     }
 
     async fn download_range(
@@ -70,9 +89,31 @@ impl TelegramGateway for InMemoryGateway {
         &self,
         _source: &StorageSource,
         _limit: usize,
-        _offset_message_id: Option<i64>,
+        offset_message_id: Option<i64>,
     ) -> Result<Vec<RemoteFileEntry>, DriveError> {
-        Ok(Vec::new())
+        if offset_message_id.is_some() {
+            return Ok(Vec::new());
+        }
+        let blobs = self.blobs.lock().expect("lock");
+        let captions = self.captions.lock().expect("lock");
+        let names = self.names.lock().expect("lock");
+        let mut entries = Vec::new();
+        for (&msg_id, data) in blobs.iter() {
+            entries.push(RemoteFileEntry {
+                telegram_chat_id: 0,
+                telegram_message_id: msg_id,
+                telegram_file_unique_id: Some(format!("u-{msg_id}")),
+                name: names
+                    .get(&msg_id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("doc_{msg_id}.tdv1")),
+                mime_type: "application/octet-stream".to_string(),
+                size_bytes: data.len() as u64,
+                caption: captions.get(&msg_id).cloned().flatten(),
+                created_at: current_timestamp_secs(),
+            });
+        }
+        Ok(entries)
     }
 
     async fn delete_message(&self, _chat_id: i64, _message_id: i64) -> Result<(), DriveError> {
@@ -386,4 +427,128 @@ async fn media_stream_reader_handles_manifest_boundaries_and_tdv1_seeks() {
         .read_range(&db, gw.as_ref(), &vault, "vault-vid", 0, 64)
         .await
         .is_err());
+}
+
+#[test]
+fn image_magic_bytes_and_vault_caption_codec_validate_strictly() {
+    assert!(is_valid_image_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]));
+    assert!(is_valid_image_bytes(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+    assert!(is_valid_image_bytes(b"RIFF1234WEBP"));
+    assert!(is_valid_image_bytes(b"GIF89a"));
+    assert!(!is_valid_image_bytes(&[]));
+    assert!(!is_valid_image_bytes(b"TDV1\x01\x00\x00"));
+    assert!(!is_valid_image_bytes(&[0x01, 0x10, 0x10, 0xAA])); // raw stripped bytes
+
+    let encoded = encode_vault_caption(
+        None,
+        Some("/Vault/Photos"),
+        &VaultCaptionMeta {
+            original_size: 42_123,
+            mime_type: "image/jpeg".into(),
+            original_name: "trip;2026 [1].jpg".into(),
+        },
+    );
+    let decoded = decode_vault_caption(&encoded).expect("decode vault caption");
+    assert_eq!(decoded.original_size, 42_123);
+    assert_eq!(decoded.mime_type, "image/jpeg");
+    assert_eq!(decoded.original_name, "trip;2026 [1].jpg");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn regression_vault_jpeg_survives_sync_source_and_streams_byte_for_byte() {
+    let dir = std::env::temp_dir().join(format!("drive-p6a-jpeg-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let db = Database::open_in_memory().expect("open db");
+    let vault = Arc::new(VaultSession::new(db.clone()));
+    vault.setup("vault-photo-pass").expect("setup vault");
+
+    // Synthetic valid JPEG header/body/footer spanning multiple stream read chunks.
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01];
+    jpeg.extend((0..(180 * 1024)).map(|i| ((i * 29 + 11) % 250) as u8));
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    let src_path = dir.join("vacation_photo.jpg");
+    std::fs::write(&src_path, &jpeg).expect("write jpeg");
+
+    let gw = Arc::new(InMemoryGateway::default());
+    let scheduler = TransferScheduler::new(db.clone(), gw.clone(), SchedulerConfig::default())
+        .with_split_settings(10 * 1024 * 1024, dir.join("tmp"))
+        .with_vault_session(Arc::clone(&vault));
+
+    let now = current_timestamp_secs();
+    scheduler
+        .enqueue(&TransferTask {
+            id: "vault-jpg-up".into(),
+            direction: TransferDirection::Upload,
+            status: TransferStatus::Queued,
+            local_path: src_path.to_string_lossy().to_string(),
+            target_folder_id: None,
+            file_id: Some("vault-jpg-id".into()),
+            file_name: "vacation_photo.jpg".into(),
+            total_bytes: jpeg.len() as u64,
+            transferred_bytes: 0,
+            priority: 1,
+            retry_count: 0,
+            next_retry_at: None,
+            last_error: None,
+            encrypt_vault: true,
+            created_at: now,
+            updated_at: now,
+        })
+        .expect("enqueue");
+    for h in scheduler.dispatch_available().expect("dispatch") {
+        h.await.expect("upload finish");
+    }
+
+    // Run SyncEngine over the uploaded .tdv1 message (simulating pull-to-refresh).
+    SyncEngine::sync_source(&db, gw.as_ref(), &StorageSource::SavedMessages, 50)
+        .await
+        .expect("sync existing");
+
+    let after_sync = db.get_file("vault-jpg-id").expect("get").expect("exists");
+    assert!(after_sync.is_encrypted);
+    assert_eq!(after_sync.name, "vacation_photo.jpg");
+    assert_eq!(after_sync.mime_type, "image/jpeg");
+    assert_eq!(after_sync.size_bytes, jpeg.len() as u64);
+    assert!(after_sync.encrypted_size_bytes.expect("enc size") > jpeg.len() as u64);
+
+    // Stream back in 64 KiB chunks via MediaStreamReader and verify exact JPEG equality.
+    let reader = MediaStreamReader::new();
+    let mut restored = Vec::with_capacity(jpeg.len());
+    let mut offset = 0u64;
+    while offset < after_sync.size_bytes {
+        let chunk = reader
+            .read_range(&db, gw.as_ref(), &vault, "vault-jpg-id", offset, 64 * 1024)
+            .await
+            .expect("stream range");
+        assert!(!chunk.is_empty());
+        offset += chunk.len() as u64;
+        restored.extend_from_slice(&chunk);
+    }
+    assert_eq!(restored, jpeg);
+
+    // Also simulate a brand-new empty DB syncing from Telegram captions alone.
+    let fresh_db = Database::open_in_memory().expect("fresh db");
+    SyncEngine::sync_source(&fresh_db, gw.as_ref(), &StorageSource::SavedMessages, 50)
+        .await
+        .expect("fresh sync");
+    let fresh_files = fresh_db.list_vault_files(10, 0).expect("list vault");
+    assert_eq!(fresh_files.len(), 1);
+    assert!(fresh_files[0].is_encrypted);
+    assert_eq!(fresh_files[0].name, "vacation_photo.jpg");
+    assert_eq!(fresh_files[0].mime_type, "image/jpeg");
+    assert_eq!(fresh_files[0].size_bytes, jpeg.len() as u64);
+
+    let mut fresh_restored = Vec::with_capacity(jpeg.len());
+    let mut fresh_offset = 0u64;
+    while fresh_offset < fresh_files[0].size_bytes {
+        let chunk = reader
+            .read_range(&fresh_db, gw.as_ref(), &vault, &fresh_files[0].id, fresh_offset, 48 * 1024)
+            .await
+            .expect("fresh stream range");
+        fresh_offset += chunk.len() as u64;
+        fresh_restored.extend_from_slice(&chunk);
+    }
+    assert_eq!(fresh_restored, jpeg);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -15,12 +15,17 @@ class PreviewCacheManager(
 
     fun get(key: String): File? = synchronized(lock) {
         val file = fileForKey(key)
-        if (!file.exists() || file.length() <= 0L) return null
+        if (!file.exists()) return null
+        if (file.length() <= 0L || !hasValidImageHeader(file)) {
+            file.delete()
+            return null
+        }
         file.setLastModified(System.currentTimeMillis())
         file
     }
 
-    fun put(key: String, bytes: ByteArray): File = synchronized(lock) {
+    fun put(key: String, bytes: ByteArray): File? = synchronized(lock) {
+        if (!isValidImageBytes(bytes)) return null
         if (!cacheDir.exists()) {
             cacheDir.mkdirs()
         }
@@ -35,6 +40,22 @@ class PreviewCacheManager(
         target.setLastModified(System.currentTimeMillis())
         evictIfNeeded()
         target
+    }
+
+    fun clear(): Long = synchronized(lock) {
+        val removed = currentSizeBytes()
+        cacheDir.listFiles()?.forEach { it.delete() }
+        removed
+    }
+
+    fun purgeInvalidEntries(): Int = synchronized(lock) {
+        var purged = 0
+        cacheDir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.endsWith(".tmp") || file.length() <= 0L || !hasValidImageHeader(file))) {
+                if (file.delete()) purged++
+            }
+        }
+        purged
     }
 
     fun currentSizeBytes(): Long = synchronized(lock) {
@@ -71,8 +92,60 @@ class PreviewCacheManager(
         return File(cacheDir, "$hex.bin")
     }
 
+    private fun hasValidImageHeader(file: File): Boolean = runCatching {
+        val header = ByteArray(12)
+        val read = file.inputStream().use { it.read(header) }
+        if (read <= 0) return false
+        isValidImageBytes(header.copyOf(read))
+    }.getOrDefault(false)
+
     companion object {
         const val DEFAULT_MAX_CACHE_BYTES: Long = 64L * 1024L * 1024L
         private const val HEX_CHARS = "0123456789abcdef"
+
+        fun isValidImageBytes(bytes: ByteArray): Boolean {
+            if (bytes.size >= 3 &&
+                (bytes[0].toInt() and 0xFF) == 0xFF &&
+                (bytes[1].toInt() and 0xFF) == 0xD8 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF
+            ) {
+                return true
+            }
+            if (bytes.size >= 8 &&
+                (bytes[0].toInt() and 0xFF) == 0x89 &&
+                bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() &&
+                bytes[3] == 0x47.toByte() &&
+                bytes[4] == 0x0D.toByte() &&
+                bytes[5] == 0x0A.toByte() &&
+                bytes[6] == 0x1A.toByte() &&
+                bytes[7] == 0x0A.toByte()
+            ) {
+                return true
+            }
+            if (bytes.size >= 12 &&
+                bytes[0] == 'R'.code.toByte() &&
+                bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte() &&
+                bytes[8] == 'W'.code.toByte() &&
+                bytes[9] == 'E'.code.toByte() &&
+                bytes[10] == 'B'.code.toByte() &&
+                bytes[11] == 'P'.code.toByte()
+            ) {
+                return true
+            }
+            if (bytes.size >= 6 &&
+                bytes[0] == 'G'.code.toByte() &&
+                bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() &&
+                bytes[3] == '8'.code.toByte() &&
+                (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+                bytes[5] == 'a'.code.toByte()
+            ) {
+                return true
+            }
+            return false
+        }
     }
 }

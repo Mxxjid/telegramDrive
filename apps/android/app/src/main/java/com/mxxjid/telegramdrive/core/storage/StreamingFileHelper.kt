@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -32,8 +33,10 @@ object StreamingFileHelper {
         }
 
         val displayName = resolveDisplayName(context, uri)
-        val safeName = sanitizeFileName(displayName)
-        val destFile = File(stagingDir, "${UUID.randomUUID()}-$safeName")
+        val safeName = ensureExtension(sanitizeFileName(displayName), context.contentResolver.getType(uri))
+        // Put each staged file inside its own UUID directory so the uploaded filename stays clean.
+        val jobDir = File(stagingDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        val destFile = File(jobDir, safeName)
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
         var total = 0L
 
@@ -54,6 +57,7 @@ object StreamingFileHelper {
             }
         } catch (t: Throwable) {
             destFile.delete()
+            jobDir.delete()
             throw t
         }
 
@@ -151,6 +155,16 @@ object StreamingFileHelper {
     private fun sanitizeFileName(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
         return cleaned.ifBlank { "file.bin" }
+    }
+
+    private fun ensureExtension(name: String, mimeType: String?): String {
+        if (name.contains('.') && name.substringAfterLast('.').length in 1..6) {
+            return name
+        }
+        val ext = mimeType?.takeIf { it.isNotBlank() }?.let {
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(it)
+        }
+        return if (!ext.isNullOrBlank()) "$name.$ext" else name
     }
 
     private fun uniqueFile(dir: File, name: String): File {

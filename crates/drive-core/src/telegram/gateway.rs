@@ -19,7 +19,7 @@ use crate::error::DriveError;
 use crate::gateway::{ProgressCallback, RemoteFileEntry, TelegramGateway, UploadedFile};
 use crate::models::{StorageSource, TransferTask};
 use crate::telegram::auth::TelegramClient;
-use crate::telegram::range::{fetch_aligned_range, MTPROTO_MAX_CHUNK_SIZE};
+use crate::telegram::range::MTPROTO_MAX_CHUNK_SIZE;
 use crate::telegram::map_invocation_error;
 
 /// Fixed streaming upload chunk size (512 KiB).
@@ -437,57 +437,127 @@ impl GrammersGateway {
         initial_dc: i32,
         offset: u64,
         limit: u64,
-    ) -> Result<Vec<u8>, DriveError> {
-        fetch_aligned_range(offset, limit, MTPROTO_MAX_CHUNK_SIZE, |req_offset, req_limit| {
-            let location = location.clone();
-            async move {
-                let mut dc = initial_dc;
-                let request = tl::functions::upload::GetFile {
-                    precise: true,
-                    cdn_supported: false,
-                    location,
-                    offset: i64::try_from(req_offset)
-                        .map_err(|_| DriveError::InvalidInput("offset exceeds i64::MAX".into()))?,
-                    limit: i32::try_from(req_limit)
-                        .map_err(|_| DriveError::InvalidInput("limit exceeds i32::MAX".into()))?,
-                };
+    ) -> Result<Vec<u8>, FetchError> {
+        let requests = match crate::telegram::range::plan_aligned_requests(
+            offset,
+            limit,
+            MTPROTO_MAX_CHUNK_SIZE,
+        ) {
+            Ok(r) => r,
+            Err(e) => return Err(FetchError::Drive(e)),
+        };
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
 
-                let mut migrated_once = false;
-                let mut authed_once = false;
-                loop {
-                    match self.tg.client().invoke_in_dc(dc, &request).await {
-                        Ok(tl::enums::upload::File::File(f)) => return Ok(f.bytes),
-                        Ok(tl::enums::upload::File::CdnRedirect(_)) => {
-                            return Err(DriveError::Network(
-                                "unexpected CDN redirect while downloading file".into(),
-                            ));
-                        }
-                        Err(grammers_mtsender::InvocationError::Rpc(ref err))
-                            if err.code == FILE_MIGRATE_CODE && !migrated_once =>
-                        {
-                            if let Some(new_dc) = err.value {
-                                dc = new_dc as i32;
-                                migrated_once = true;
-                                continue;
-                            }
-                            return Err(map_invocation_error(
-                                &grammers_mtsender::InvocationError::Rpc(err.clone()),
-                            ));
-                        }
-                        Err(grammers_mtsender::InvocationError::Rpc(ref err))
-                            if err.name == "AUTH_KEY_UNREGISTERED" && !authed_once =>
-                        {
-                            authed_once = true;
-                            self.copy_auth_to_dc(dc).await?;
+        let capacity = usize::try_from(limit).unwrap_or(0);
+        let mut out = Vec::with_capacity(capacity);
+
+        for req in requests {
+            let mut dc = initial_dc;
+            let request = tl::functions::upload::GetFile {
+                precise: true,
+                cdn_supported: false,
+                location: location.clone(),
+                offset: i64::try_from(req.offset)
+                    .map_err(|_| FetchError::Drive(DriveError::InvalidInput("offset exceeds i64::MAX".into())))?,
+                limit: i32::try_from(req.limit)
+                    .map_err(|_| FetchError::Drive(DriveError::InvalidInput("limit exceeds i32::MAX".into())))?,
+            };
+
+            let mut migrated_once = false;
+            let mut authed_once = false;
+            let chunk = loop {
+                match self.tg.client().invoke_in_dc(dc, &request).await {
+                    Ok(tl::enums::upload::File::File(f)) => break f.bytes,
+                    Ok(tl::enums::upload::File::CdnRedirect(_)) => {
+                        return Err(FetchError::Drive(DriveError::Network(
+                            "unexpected CDN redirect while downloading file".into(),
+                        )));
+                    }
+                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                        if err.code == FILE_MIGRATE_CODE && !migrated_once =>
+                    {
+                        if let Some(new_dc) = err.value {
+                            dc = new_dc as i32;
+                            migrated_once = true;
                             continue;
                         }
-                        Err(err) => return Err(map_invocation_error(&err)),
+                        return Err(FetchError::Drive(map_invocation_error(
+                            &grammers_mtsender::InvocationError::Rpc(err.clone()),
+                        )));
                     }
+                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                        if err.name == "AUTH_KEY_UNREGISTERED" && !authed_once =>
+                    {
+                        authed_once = true;
+                        if let Err(e) = self.copy_auth_to_dc(dc).await {
+                            return Err(FetchError::Drive(e));
+                        }
+                        continue;
+                    }
+                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                        if err.name.starts_with("FILE_REFERENCE_") =>
+                    {
+                        return Err(FetchError::FileReferenceExpired(map_invocation_error(
+                            &grammers_mtsender::InvocationError::Rpc(err.clone()),
+                        )));
+                    }
+                    Err(err) => return Err(FetchError::Drive(map_invocation_error(&err))),
                 }
+            };
+
+            if chunk.len() <= req.trim_start {
+                break;
             }
-        })
-        .await
+            let max_end = req.trim_start.saturating_add(req.take_len);
+            let slice_end = chunk.len().min(max_end);
+            let copied = slice_end - req.trim_start;
+            out.extend_from_slice(&chunk[req.trim_start..slice_end]);
+
+            if copied < req.take_len || (chunk.len() as u64) < req.limit {
+                break;
+            }
+        }
+
+        Ok(out)
     }
+
+    async fn fetch_message_media(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Option<(Media, i32)>, DriveError> {
+        let peer = self.resolve_chat_peer(chat_id).await?;
+        let msg_id = i32::try_from(message_id)
+            .map_err(|_| DriveError::InvalidInput("message_id out of i32 range".into()))?;
+
+        let messages = self
+            .tg
+            .client()
+            .get_messages_by_id(peer, &[msg_id])
+            .await
+            .map_err(|e| map_invocation_error(&e))?;
+
+        let Some(message) = messages.into_iter().next().flatten() else {
+            return Ok(None);
+        };
+        let Some(media) = message.media() else {
+            return Ok(None);
+        };
+        let home_dc = self
+            .tg
+            .session()
+            .home_dc_id()
+            .map_err(|e| DriveError::Storage(format!("session error: {e}")))?;
+        let initial_dc = media.dc_id().unwrap_or(home_dc);
+        Ok(Some((media, initial_dc)))
+    }
+}
+
+enum FetchError {
+    FileReferenceExpired(DriveError),
+    Drive(DriveError),
 }
 
 #[async_trait]
@@ -527,39 +597,25 @@ impl TelegramGateway for GrammersGateway {
             return Ok(Vec::new());
         }
 
-        let peer = self.resolve_chat_peer(chat_id).await?;
-        let msg_id = i32::try_from(message_id)
-            .map_err(|_| DriveError::InvalidInput("message_id out of i32 range".into()))?;
+        for attempt in 0..2 {
+            let (media, initial_dc) = self
+                .fetch_message_media(chat_id, message_id)
+                .await?
+                .ok_or_else(|| DriveError::NotFound(format!("message {message_id} or media not found")))?;
+            let location = media
+                .to_raw_input_location()
+                .ok_or_else(|| DriveError::InvalidInput("message media is not downloadable".into()))?;
 
-        let messages = self
-            .tg
-            .client()
-            .get_messages_by_id(peer, &[msg_id])
-            .await
-            .map_err(|e| map_invocation_error(&e))?;
-
-        let message = messages
-            .into_iter()
-            .next()
-            .flatten()
-            .ok_or_else(|| DriveError::NotFound(format!("message {message_id} not found")))?;
-
-        let media = message
-            .media()
-            .ok_or_else(|| DriveError::NotFound(format!("message {message_id} has no media")))?;
-        let location = media
-            .to_raw_input_location()
-            .ok_or_else(|| DriveError::InvalidInput("message media is not downloadable".into()))?;
-
-        let home_dc = self
-            .tg
-            .session()
-            .home_dc_id()
-            .map_err(|e| DriveError::Storage(format!("session error: {e}")))?;
-        let initial_dc = media.dc_id().unwrap_or(home_dc);
-
-        self.fetch_location_range(location, initial_dc, offset, limit)
-            .await
+            match self
+                .fetch_location_range(location, initial_dc, offset, limit)
+                .await
+            {
+                Ok(bytes) => return Ok(bytes),
+                Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
+                Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => return Err(e),
+            }
+        }
+        Err(DriveError::Network("file reference expired".into()))
     }
 
     async fn fetch_preview(
@@ -572,71 +628,74 @@ impl TelegramGateway for GrammersGateway {
             return Ok(None);
         }
 
-        let peer = self.resolve_chat_peer(chat_id).await?;
-        let msg_id = i32::try_from(message_id)
-            .map_err(|_| DriveError::InvalidInput("message_id out of i32 range".into()))?;
+        // Allow up to 512 KiB for a real downloadable thumbnail so JPEG footers are never truncated.
+        let thumb_budget = max_bytes.max(512 * 1024);
 
-        let messages = self
-            .tg
-            .client()
-            .get_messages_by_id(peer, &[msg_id])
-            .await
-            .map_err(|e| map_invocation_error(&e))?;
+        for attempt in 0..2 {
+            let Some((media, initial_dc)) = self.fetch_message_media(chat_id, message_id).await? else {
+                return Ok(None);
+            };
 
-        let Some(message) = messages.into_iter().next().flatten() else {
-            return Ok(None);
-        };
-        let Some(media) = message.media() else {
-            return Ok(None);
-        };
+            let thumbs = match &media {
+                Media::Photo(photo) => photo.thumbs(),
+                Media::Document(doc) => doc.thumbs(),
+                _ => Vec::new(),
+            };
 
-        let home_dc = self
-            .tg
-            .session()
-            .home_dc_id()
-            .map_err(|e| DriveError::Storage(format!("session error: {e}")))?;
-        let initial_dc = media.dc_id().unwrap_or(home_dc);
-
-        let thumbs = match &media {
-            Media::Photo(photo) => photo.thumbs(),
-            Media::Document(doc) => doc.thumbs(),
-            _ => Vec::new(),
-        };
-
-        // Prefer a downloadable thumbnail fitting within `max_bytes`, keeping grid scrolling fast.
-        if let Some(best_thumb) = select_downloadable_thumb(&thumbs, max_bytes) {
-            if let Some(location) = best_thumb.to_raw_input_location() {
-                let target_size = (best_thumb.size() as u64).min(max_bytes as u64).max(1);
-                let bytes = self
-                    .fetch_location_range(location, initial_dc, 0, target_size)
-                    .await?;
-                if !bytes.is_empty() && bytes.len() <= max_bytes {
-                    return Ok(Some(bytes));
-                }
-            }
-        }
-
-        // Fall back to embedded cached or stripped JPEG preview directly attached to the message.
-        if let Some(inline) = select_inline_thumb(&thumbs, max_bytes) {
-            return Ok(Some(inline));
-        }
-
-        // For image documents without thumbnails, allow fetching the full image if it fits.
-        if let Media::Document(doc) = media {
-            let is_image = doc
-                .mime_type()
-                .is_some_and(|m| m.starts_with("image/"));
-            let doc_size = doc.size().unwrap_or(0);
-            if is_image && doc_size > 0 && doc_size <= max_bytes {
-                if let Some(location) = doc.to_raw_input_location() {
-                    let bytes = self
-                        .fetch_location_range(location, initial_dc, 0, doc_size as u64)
-                        .await?;
-                    if !bytes.is_empty() {
-                        return Ok(Some(bytes));
+            // 1. Prefer real downloadable PhotoSize / PhotoSizeProgressive ("m", "x", "y", "s")
+            //    and skip PhotoStrippedSize completely because it omits standard JPEG tables.
+            if let Some(best_thumb) = select_downloadable_thumb(&thumbs, max_bytes, thumb_budget) {
+                if let Some(location) = best_thumb.to_raw_input_location() {
+                    let target_size = (best_thumb.size() as u64).max(thumb_budget as u64);
+                    match self
+                        .fetch_location_range(location, initial_dc, 0, target_size)
+                        .await
+                    {
+                        Ok(bytes) => {
+                            if is_valid_image_bytes(&bytes) {
+                                return Ok(Some(bytes));
+                            }
+                        }
+                        Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
+                        Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => {
+                            return Err(e);
+                        }
                     }
                 }
             }
+
+            // 2. Fall back to embedded PhotoCachedSize only if it contains valid complete image bytes.
+            if let Some(inline) = select_inline_thumb(&thumbs, thumb_budget) {
+                if is_valid_image_bytes(&inline) {
+                    return Ok(Some(inline));
+                }
+            }
+
+            // 3. For image documents without thumbnails, fetch the full document when within budget.
+            if let Media::Document(doc) = media {
+                let is_image = doc.mime_type().is_some_and(|m| m.starts_with("image/"));
+                let doc_size = doc.size().unwrap_or(0);
+                if is_image && doc_size > 0 && doc_size <= thumb_budget {
+                    if let Some(location) = doc.to_raw_input_location() {
+                        match self
+                            .fetch_location_range(location, initial_dc, 0, doc_size as u64)
+                            .await
+                        {
+                            Ok(bytes) => {
+                                if is_valid_image_bytes(&bytes) {
+                                    return Ok(Some(bytes));
+                                }
+                            }
+                            Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
+                            Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => {
+                                return Err(e);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return Ok(None);
         }
 
         Ok(None)
@@ -736,32 +795,75 @@ fn source_chat_id(source: &StorageSource) -> i64 {
     }
 }
 
-fn select_downloadable_thumb(thumbs: &[PhotoSize], max_bytes: usize) -> Option<&PhotoSize> {
-    thumbs
+/// Checks that `bytes` begins with a complete supported image magic signature
+/// (JPEG `FF D8`, PNG `89 50 4E 47`, WebP `RIFF....WEBP`, or GIF `GIF8`).
+pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return true;
+    }
+    if bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return true;
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return true;
+    }
+    false
+}
+
+fn select_downloadable_thumb(
+    thumbs: &[PhotoSize],
+    preferred_max_bytes: usize,
+    hard_max_bytes: usize,
+) -> Option<&PhotoSize> {
+    let candidates: Vec<&PhotoSize> = thumbs
         .iter()
-        .filter(|t| {
-            matches!(t, PhotoSize::Size(_) | PhotoSize::Progressive(_))
-                && t.size() > 0
-                && t.size() <= max_bytes
+        .filter(|t| matches!(t, PhotoSize::Size(_) | PhotoSize::Progressive(_)))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+
+    // Prefer medium/crisp Telegram thumbnail types first ("m", "x", "y", "s").
+    let rank = |t: &&PhotoSize| -> u8 {
+        match t.photo_type().as_str() {
+            "m" => 0,
+            "x" => 1,
+            "y" => 2,
+            "s" => 3,
+            _ => 4,
+        }
+    };
+
+    candidates
+        .iter()
+        .copied()
+        .filter(|t| t.size() > 0 && t.size() <= preferred_max_bytes)
+        .min_by_key(|t| (rank(t), std::cmp::Reverse(t.size())))
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .filter(|t| t.size() > 0 && t.size() <= hard_max_bytes)
+                .min_by_key(|t| (rank(t), t.size()))
         })
-        .max_by_key(|t| t.size())
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .min_by_key(|t| (rank(t), t.size()))
+        })
 }
 
 fn select_inline_thumb(thumbs: &[PhotoSize], max_bytes: usize) -> Option<Vec<u8>> {
-    // Prefer full cached JPEG over stripped preview when both exist.
+    // Only use PhotoCachedSize (complete JPEG bytes); skip PhotoStrippedSize because it
+    // omits standard JPEG headers/tables and fails decoding on Android BitmapFactory / Coil.
     for thumb in thumbs {
         if let PhotoSize::Cached(_) = thumb {
             if let Some(data) = thumb.to_data() {
-                if !data.is_empty() && data.len() <= max_bytes {
-                    return Some(data);
-                }
-            }
-        }
-    }
-    for thumb in thumbs {
-        if let PhotoSize::Stripped(_) = thumb {
-            if let Some(data) = thumb.to_data() {
-                if !data.is_empty() && data.len() <= max_bytes {
+                if !data.is_empty() && data.len() <= max_bytes && is_valid_image_bytes(&data) {
                     return Some(data);
                 }
             }

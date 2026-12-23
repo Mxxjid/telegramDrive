@@ -57,17 +57,26 @@ class TelegramPreviewFetcher(
         val bytes = runCatching {
             engine.fetchFilePreview(data.fileId, data.maxBytes.toUInt())
         }.getOrNull() ?: return null
-        if (bytes.isEmpty()) return null
+        if (!PreviewCacheManager.isValidImageBytes(bytes)) return null
 
-        val savedFile = cache.put(data.cacheKey, bytes)
+        val savedFile = cache.put(data.cacheKey, bytes) ?: return null
         return SourceFetchResult(
             source = ImageSource(
                 file = savedFile.toOkioPath(),
                 fileSystem = options.fileSystem,
             ),
-            mimeType = data.mimeType ?: "image/jpeg",
+            mimeType = detectMimeType(bytes, data.mimeType),
             dataSource = DataSource.NETWORK,
         )
+    }
+
+    private fun detectMimeType(bytes: ByteArray, fallback: String?): String = when {
+        bytes.size >= 3 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8 -> "image/jpeg"
+        bytes.size >= 4 && (bytes[0].toInt() and 0xFF) == 0x89 && bytes[1] == 0x50.toByte() -> "image/png"
+        bytes.size >= 12 && bytes[8] == 'W'.code.toByte() -> "image/webp"
+        bytes.size >= 3 && bytes[0] == 'G'.code.toByte() -> "image/gif"
+        !fallback.isNullOrBlank() -> fallback
+        else -> "image/jpeg"
     }
 
     class Factory(
@@ -84,9 +93,10 @@ class TelegramPreviewFetcher(
     companion object {
         fun buildImageLoader(
             context: Context,
+            cache: PreviewCacheManager,
             engineProvider: suspend () -> Result<DriveEngine>,
         ): ImageLoader {
-            val cache = PreviewCacheManager(File(context.cacheDir, "media_previews"))
+            cache.purgeInvalidEntries()
             return ImageLoader.Builder(context.applicationContext)
                 .components {
                     add(TelegramPreviewKeyer())

@@ -83,6 +83,19 @@ class SecurePreferences(context: Context) {
         }.getOrNull()
     }
 
+    fun saveAppLockPinRecord(encoded: String?) {
+        if (encoded.isNullOrBlank()) {
+            prefs.edit().remove(KEY_APP_LOCK_PIN).apply()
+            return
+        }
+        prefs.edit().putString(KEY_APP_LOCK_PIN, encrypt(encoded)).apply()
+    }
+
+    fun loadAppLockPinRecord(): String? {
+        val blob = prefs.getString(KEY_APP_LOCK_PIN, null) ?: return null
+        return runCatching { decrypt(blob) }.getOrNull()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -134,5 +147,6 @@ class SecurePreferences(context: Context) {
         private const val PREFS_NAME = "td_secure_store"
         private const val KEY_PROXY = "proxy_v1"
         private const val KEY_API_CREDS = "api_creds_v1"
+        private const val KEY_APP_LOCK_PIN = "app_lock_pin_v1"
     }
 }

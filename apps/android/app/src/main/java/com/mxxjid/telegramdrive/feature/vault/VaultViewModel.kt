@@ -261,11 +261,14 @@ class VaultViewModel(
         }
     }
 
-    fun onAppForegrounded(nowMs: Long = System.currentTimeMillis()) {
+    fun onAppForegrounded(
+        timeoutMs: Long = VaultSecurityRules.AUTO_LOCK_BACKGROUND_MS,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         val bgAt = backgroundedAtMs
         backgroundedAtMs = null
-        if (VaultSecurityRules.shouldAutoLock(bgAt, nowMs)) {
-            lockVault(reason = "Vault auto-locked after 5 minutes in background")
+        if (VaultSecurityRules.shouldAutoLock(bgAt, nowMs, timeoutMs)) {
+            lockVault(reason = "Vault auto-locked after staying in background")
         }
     }
 

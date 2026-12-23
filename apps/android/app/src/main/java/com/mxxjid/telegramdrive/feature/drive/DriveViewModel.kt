@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mxxjid.telegramdrive.core.preferences.DefaultDriveLayout
 import com.mxxjid.telegramdrive.di.AppContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,7 +106,21 @@ class DriveViewModel(
     private val searchFlow = MutableStateFlow("")
 
     init {
-        loadDirectory(folderId = null, showSpinner = true)
+        viewModelScope.launch {
+            val prefs = runCatching { container.appPreferences.state.first() }.getOrNull()
+            if (prefs != null) {
+                _uiState.update {
+                    it.copy(
+                        viewMode = if (prefs.defaultDriveLayout == DefaultDriveLayout.LIST) {
+                            DriveViewMode.List
+                        } else {
+                            DriveViewMode.Grid
+                        },
+                    )
+                }
+            }
+            loadDirectory(folderId = null, showSpinner = true)
+        }
         viewModelScope.launch {
             searchFlow
                 .debounce(120L)

@@ -17,8 +17,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +37,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.mxxjid.telegramdrive.core.preferences.AppPreferencesState
 import com.mxxjid.telegramdrive.core.transfer.TransferDir
 import com.mxxjid.telegramdrive.core.transfer.TransferState
 import com.mxxjid.telegramdrive.di.AppContainer
@@ -48,28 +52,37 @@ import com.mxxjid.telegramdrive.feature.media.PdfViewerScreen
 import com.mxxjid.telegramdrive.feature.media.PhotoViewerScreen
 import com.mxxjid.telegramdrive.feature.player.MediaPlayerScreen
 import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
+import com.mxxjid.telegramdrive.feature.settings.AppLockManager
+import com.mxxjid.telegramdrive.feature.settings.AppLockScreen
+import com.mxxjid.telegramdrive.feature.settings.SettingsScreen
+import com.mxxjid.telegramdrive.feature.settings.SettingsViewModel
 import com.mxxjid.telegramdrive.feature.transfers.TransfersTabScreen
 import com.mxxjid.telegramdrive.feature.vault.VaultTabScreen
 import com.mxxjid.telegramdrive.feature.vault.VaultTabStatus
 import com.mxxjid.telegramdrive.feature.vault.VaultViewModel
 import com.mxxjid.telegramdrive.ui.components.DriveTab
 import com.mxxjid.telegramdrive.ui.components.FloatingNavBar
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TelegramDriveTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
 
         val appContainer = (application as TelegramDriveApp).container
 
         setContent {
-            TelegramDriveTheme {
+            val prefs by appContainer.appPreferences.state.collectAsStateWithLifecycle(
+                initialValue = AppPreferencesState(),
+            )
+            TelegramDriveTheme(themeMode = prefs.themeMode) {
                 val authViewModel: AuthViewModel = viewModel(
                     factory = AuthViewModel.Factory(appContainer),
                 )
@@ -82,12 +95,17 @@ class MainActivity : ComponentActivity() {
                 val vaultViewModel: VaultViewModel = viewModel(
                     factory = VaultViewModel.Factory(appContainer),
                 )
+                val settingsViewModel: SettingsViewModel = viewModel(
+                    factory = SettingsViewModel.Factory(this, appContainer),
+                )
                 TelegramDriveRoot(
                     appContainer = appContainer,
+                    prefs = prefs,
                     authViewModel = authViewModel,
                     driveViewModel = driveViewModel,
                     mediaViewModel = mediaViewModel,
                     vaultViewModel = vaultViewModel,
+                    settingsViewModel = settingsViewModel,
                 )
             }
         }
@@ -97,22 +115,62 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun TelegramDriveRoot(
     appContainer: AppContainer,
+    prefs: AppPreferencesState,
     authViewModel: AuthViewModel,
     driveViewModel: DriveViewModel,
     mediaViewModel: MediaViewModel,
     vaultViewModel: VaultViewModel,
+    settingsViewModel: SettingsViewModel,
 ) {
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val transferCoordinator = appContainer.transferCoordinator
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = LocalContext.current as? Activity
+    val scope = rememberCoroutineScope()
 
-    // Auto-lock Vault cleanly after 5 minutes in background (zero background timers).
-    DisposableEffect(lifecycleOwner, vaultViewModel) {
+    var appLocked by remember { mutableStateOf(false) }
+    var checkedColdStartLock by remember { mutableStateOf(false) }
+    var appLockError by remember { mutableStateOf<String?>(null) }
+    var appLockErrorNonce by remember { mutableIntStateOf(0) }
+    var appBackgroundedAtMs by remember { mutableLongStateOf(0L) }
+
+    // Gate cold start if App Lock PIN is enabled and configured.
+    LaunchedEffect(prefs.appLockEnabled, settingsState.hasStoredPin) {
+        if (!checkedColdStartLock && prefs.appLockEnabled && settingsState.hasStoredPin) {
+            appLocked = true
+            checkedColdStartLock = true
+        }
+    }
+
+    // Background lifecycle auto-lock for BOTH App Lock PIN and encrypted Vault.
+    DisposableEffect(lifecycleOwner, vaultViewModel, prefs.appLockEnabled, prefs.appLockTimeout, prefs.vaultAutoLockTimeout, settingsState.hasStoredPin) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> vaultViewModel.onAppBackgrounded()
-                Lifecycle.Event.ON_START -> vaultViewModel.onAppForegrounded()
+                Lifecycle.Event.ON_STOP -> {
+                    val now = System.currentTimeMillis()
+                    appBackgroundedAtMs = now
+                    vaultViewModel.onAppBackgrounded(now)
+                }
+                Lifecycle.Event.ON_START -> {
+                    val now = System.currentTimeMillis()
+                    vaultViewModel.onAppForegrounded(
+                        timeoutMs = prefs.vaultAutoLockTimeout.durationMs,
+                        nowMs = now,
+                    )
+                    if (AppLockManager.shouldRequireUnlock(
+                            enabled = prefs.appLockEnabled,
+                            hasStoredPin = settingsState.hasStoredPin,
+                            backgroundedAtMs = appBackgroundedAtMs.takeIf { it > 0L },
+                            nowMs = now,
+                            timeoutMs = prefs.appLockTimeout.durationMs,
+                        )
+                    ) {
+                        appLocked = true
+                        appLockError = null
+                    }
+                    appBackgroundedAtMs = 0L
+                }
                 else -> Unit
             }
         }
@@ -120,18 +178,45 @@ private fun TelegramDriveRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val colors = DriveTheme.colors
+
     when {
+        appLocked -> {
+            AppLockScreen(
+                title = "Unlock Telegram Drive",
+                subtitle = "Enter your App Lock PIN",
+                errorMessage = appLockError,
+                errorNonce = appLockErrorNonce,
+                onPinComplete = { pin ->
+                    scope.launch {
+                        val valid = withContext(Dispatchers.IO) {
+                            val record = appContainer.securePrefs.loadAppLockPinRecord()
+                                ?: return@withContext false
+                            AppLockManager.verifyPin(pin, record)
+                        }
+                        if (valid) {
+                            appLocked = false
+                            appLockError = null
+                        } else {
+                            appLockError = "Incorrect PIN"
+                            appLockErrorNonce++
+                        }
+                    }
+                },
+            )
+        }
+
         authState.isInitializing -> {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianBase),
+                    .background(colors.background),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(32.dp),
                     strokeWidth = 2.5.dp,
-                    color = ElectricCyan,
+                    color = colors.accent,
                 )
             }
         }
@@ -173,8 +258,8 @@ private fun TelegramDriveRoot(
 
             var activeViewer by remember { mutableStateOf<MediaViewerTarget?>(null) }
             var activePhotoGallery by remember { mutableStateOf<Pair<List<MediaViewerTarget>, Int>?>(null) }
+            var showSettings by remember { mutableStateOf(false) }
 
-            // Reload Drive, Media, and Vault lists whenever an upload completes.
             val completedUploads = transfers.count {
                 it.status == TransferState.Completed && it.direction == TransferDir.Upload
             }
@@ -186,7 +271,6 @@ private fun TelegramDriveRoot(
                 }
             }
 
-            // Close any open encrypted viewer immediately if the Vault locks.
             LaunchedEffect(vaultState.status) {
                 if (vaultState.status != VaultTabStatus.Unlocked) {
                     if (activeViewer?.isEncrypted == true) activeViewer = null
@@ -201,7 +285,6 @@ private fun TelegramDriveRoot(
             val currentRoute = backStackEntry?.destination?.route ?: DriveTab.Drive.route
             val selectedTab = DriveTab.entries.firstOrNull { it.route == currentRoute } ?: DriveTab.Drive
 
-            // Apply FLAG_SECURE whenever viewing unlocked Vault or any encrypted Vault media/file.
             val protectScreen =
                 (selectedTab == DriveTab.Vault && vaultState.status == VaultTabStatus.Unlocked) ||
                     activeViewer?.isEncrypted == true ||
@@ -244,10 +327,15 @@ private fun TelegramDriveRoot(
                 }
             }
 
+            val openSettingsScreen: () -> Unit = {
+                settingsViewModel.refreshMetadata()
+                showSettings = true
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianBase),
+                    .background(colors.background),
             ) {
                 NavHost(
                     navController = navController,
@@ -258,6 +346,7 @@ private fun TelegramDriveRoot(
                         DriveBrowserScreen(
                             state = driveState,
                             authState = authState,
+                            imageLoader = appContainer.imageLoader,
                             onSelectRoot = driveViewModel::selectRoot,
                             onOpenFolder = driveViewModel::openFolder,
                             onNavigateToBreadcrumb = driveViewModel::navigateToBreadcrumb,
@@ -290,6 +379,7 @@ private fun TelegramDriveRoot(
                                 vaultViewModel.lockVault()
                                 authViewModel.signOut()
                             },
+                            onOpenSettings = openSettingsScreen,
                             onClearNotice = driveViewModel::clearNotice,
                         )
                     }
@@ -356,7 +446,40 @@ private fun TelegramDriveRoot(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
-                // Full-screen Photo Gallery overlay
+                if (showSettings) {
+                    SettingsScreen(
+                        settings = settingsState,
+                        prefs = prefs,
+                        authState = authState,
+                        vaultStatus = vaultState.status,
+                        onClose = { showSettings = false },
+                        onThemeModeSelected = settingsViewModel::setThemeMode,
+                        onDefaultLayoutSelected = settingsViewModel::setDefaultDriveLayout,
+                        onToggleAppLock = settingsViewModel::toggleAppLock,
+                        onChangePin = settingsViewModel::startChangePin,
+                        onPinStepSubmit = settingsViewModel::submitPinStep,
+                        onPinFlowCancel = settingsViewModel::cancelPinFlow,
+                        onAppLockTimeoutSelected = settingsViewModel::setAppLockTimeout,
+                        onVaultTimeoutSelected = settingsViewModel::setVaultAutoLockTimeout,
+                        onLockVaultNow = { vaultViewModel.lockVault() },
+                        onOpenProxySheet = { authViewModel.setProxySheetVisible(true) },
+                        onDismissProxySheet = { authViewModel.setProxySheetVisible(false) },
+                        onSaveProxy = authViewModel::saveProxy,
+                        onReconnect = authViewModel::reconnectNow,
+                        onOpenCustomApi = { authViewModel.setCustomApiSheetVisible(true) },
+                        onDismissCustomApi = { authViewModel.setCustomApiSheetVisible(false) },
+                        onSaveCustomApi = authViewModel::saveCustomCredentials,
+                        onClearPreviewCache = settingsViewModel::clearPreviewCache,
+                        onSetSignOutDialogVisible = settingsViewModel::setSignOutDialogVisible,
+                        onConfirmSignOut = {
+                            showSettings = false
+                            vaultViewModel.lockVault()
+                            authViewModel.signOut()
+                        },
+                        onClearNotice = settingsViewModel::clearNotice,
+                    )
+                }
+
                 activePhotoGallery?.let { (photos, idx) ->
                     PhotoViewerScreen(
                         photos = photos,
@@ -367,7 +490,6 @@ private fun TelegramDriveRoot(
                     )
                 }
 
-                // Full-screen Media3 Video/Audio or PdfRenderer overlay
                 activeViewer?.let { target ->
                     if (target.isPdf) {
                         PdfViewerScreen(

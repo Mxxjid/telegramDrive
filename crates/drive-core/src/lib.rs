@@ -25,11 +25,15 @@ pub use models::{
     FileSortField, FolderNode, MediaFilter, PlaybackPosition, ProxyConfig, SortOrder,
     StorageSource, TransferDirection, TransferStatus, TransferTask,
 };
-pub use sync::{decode_virtual_path_caption, encode_virtual_path_caption, SyncEngine, SyncReport};
+pub use sync::{
+    decode_vault_caption, decode_virtual_path_caption, encode_vault_caption,
+    encode_virtual_path_caption, SyncEngine, SyncReport, VaultCaptionMeta,
+};
 pub use telegram::{
-    fetch_aligned_range, map_invocation_error, map_rpc_error, map_rpc_message,
-    plan_aligned_requests, AlignedRequest, AuthState, DriveChannel, FileSession, GrammersGateway,
-    TelegramClient, MTPROTO_MAX_CHUNK_SIZE, MTPROTO_OFFSET_ALIGNMENT, UPLOAD_CHUNK_SIZE,
+    fetch_aligned_range, is_valid_image_bytes, map_invocation_error, map_rpc_error,
+    map_rpc_message, plan_aligned_requests, AlignedRequest, AuthState, DriveChannel, FileSession,
+    GrammersGateway, TelegramClient, MTPROTO_MAX_CHUNK_SIZE, MTPROTO_OFFSET_ALIGNMENT,
+    UPLOAD_CHUNK_SIZE,
 };
 pub use transfer::scheduler::{SchedulerConfig, TransferEvent, TransferScheduler};
 pub use transfer::splitter::{ChunkSplitter, DEFAULT_MAX_PART_BYTES, STREAM_BUFFER_SIZE};

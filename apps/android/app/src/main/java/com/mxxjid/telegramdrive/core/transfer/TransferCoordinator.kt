@@ -341,6 +341,10 @@ class TransferCoordinator(
         val inDownloadCache = file.absolutePath.startsWith(downloadStagingDir.absolutePath)
         if ((inUploadCache || inDownloadCache) && file.exists()) {
             file.delete()
+            val parent = file.parentFile
+            if (parent != null && parent != uploadStagingDir && parent != downloadStagingDir) {
+                if (parent.list().isNullOrEmpty()) parent.delete()
+            }
         }
     }
 

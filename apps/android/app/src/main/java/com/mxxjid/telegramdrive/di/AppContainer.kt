@@ -2,8 +2,10 @@ package com.mxxjid.telegramdrive.di
 
 import android.content.Context
 import coil3.ImageLoader
+import com.mxxjid.telegramdrive.core.preferences.AppPreferences
 import com.mxxjid.telegramdrive.core.security.SecurePreferences
 import com.mxxjid.telegramdrive.core.transfer.TransferCoordinator
+import com.mxxjid.telegramdrive.feature.media.PreviewCacheManager
 import com.mxxjid.telegramdrive.feature.media.TelegramPreviewFetcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -11,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.drive_ffi.DriveEngine
 import uniffi.drive_ffi.FfiProxyConfig
+import java.io.File
 
 /**
  * Manual dependency container owning the lazily opened Rust [DriveEngine],
@@ -22,6 +25,12 @@ class AppContainer(context: Context) {
 
     val securePrefs: SecurePreferences by lazy { SecurePreferences(appContext) }
 
+    val appPreferences: AppPreferences by lazy { AppPreferences(appContext) }
+
+    val previewCache: PreviewCacheManager by lazy {
+        PreviewCacheManager(File(appContext.cacheDir, "media_previews"))
+    }
+
     val transferCoordinator: TransferCoordinator by lazy {
         TransferCoordinator(
             context = appContext,
@@ -32,6 +41,7 @@ class AppContainer(context: Context) {
     val imageLoader: ImageLoader by lazy {
         TelegramPreviewFetcher.buildImageLoader(
             context = appContext,
+            cache = previewCache,
             engineProvider = ::getEngine,
         )
     }

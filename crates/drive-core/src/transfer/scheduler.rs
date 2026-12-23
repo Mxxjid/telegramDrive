@@ -23,7 +23,7 @@ use crate::models::{
     current_timestamp_secs, ChunkManifest, FileNode, StorageSource, TransferDirection,
     TransferStatus, TransferTask,
 };
-use crate::sync::encode_virtual_path_caption;
+use crate::sync::{encode_vault_caption, encode_virtual_path_caption, VaultCaptionMeta};
 use crate::transfer::splitter::{ChunkSplitter, DEFAULT_MAX_PART_BYTES};
 
 const DEFAULT_EVENT_CAPACITY: usize = 256;
@@ -430,19 +430,19 @@ async fn execute_upload(
     events: broadcast::Sender<TransferEvent>,
     task: TransferTask,
 ) {
-    let (source, virtual_caption) = match task.target_folder_id.as_deref() {
+    let (source, virtual_path_opt) = match task.target_folder_id.as_deref() {
         None => (StorageSource::SavedMessages, None),
         Some(folder_id) => match db.get_folder(folder_id) {
             Ok(Some(folder)) => {
-                let caption = db.resolve_folder_path(folder_id).ok().map(|crumbs| {
+                let vpath = db.resolve_folder_path(folder_id).ok().map(|crumbs| {
                     let path = crumbs
                         .iter()
                         .map(|f| f.name.as_str())
                         .collect::<Vec<_>>()
                         .join("/");
-                    encode_virtual_path_caption(None, &format!("/{path}"))
+                    format!("/{path}")
                 });
-                (folder.source, caption.filter(|c| !c.is_empty()))
+                (folder.source, vpath)
             }
             Ok(None) => {
                 handle_task_error(
@@ -468,6 +468,11 @@ async fn execute_upload(
             }
         },
     };
+    let virtual_caption = virtual_path_opt
+        .as_deref()
+        .map(|p| encode_virtual_path_caption(None, p))
+        .filter(|c| !c.is_empty());
+    let detected_mime = detect_mime_type(&task.file_name, Path::new(&task.local_path));
 
     // If uploading to the encrypted Vault, stream-encrypt in 1 MiB TDV1 blocks into a temp file.
     let mut temp_encrypted_path: Option<PathBuf> = None;
@@ -602,7 +607,7 @@ async fn execute_upload(
                     id: task.file_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
                     folder_id: task.target_folder_id.clone(),
                     name: task.file_name.clone(),
-                    mime_type: guess_mime_type(&task.file_name),
+                    mime_type: detected_mime.clone(),
                     size_bytes: stored_plain_size,
                     telegram_chat_id: chat_id,
                     telegram_message_id: first_msg_id,
@@ -640,8 +645,21 @@ async fn execute_upload(
         } else {
             task.clone()
         };
-        let caption_opt = if task.encrypt_vault {
+        let vault_caption = if task.encrypt_vault {
+            Some(encode_vault_caption(
+                None,
+                virtual_path_opt.as_deref(),
+                &VaultCaptionMeta {
+                    original_size: plaintext_size,
+                    mime_type: detected_mime.clone(),
+                    original_name: task.file_name.clone(),
+                },
+            ))
+        } else {
             None
+        };
+        let caption_opt = if task.encrypt_vault {
+            vault_caption.as_deref()
         } else {
             virtual_caption.as_deref()
         };
@@ -662,7 +680,7 @@ async fn execute_upload(
                         id: task.file_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
                         folder_id: task.target_folder_id.clone(),
                         name: task.file_name.clone(),
-                        mime_type: guess_mime_type(&task.file_name),
+                        mime_type: detected_mime.clone(),
                         size_bytes: if task.encrypt_vault {
                             plaintext_size
                         } else {
@@ -1310,6 +1328,39 @@ fn handle_task_error(
         next_retry_at,
         error: error_msg,
     });
+}
+
+fn detect_mime_type(file_name: &str, local_path: &Path) -> String {
+    let by_ext = guess_mime_type(file_name);
+    if by_ext != "application/octet-stream" {
+        return by_ext;
+    }
+    if let Ok(mut f) = std::fs::File::open(local_path) {
+        use std::io::Read;
+        let mut head = [0u8; 16];
+        if let Ok(n) = f.read(&mut head) {
+            let slice = &head[..n];
+            if slice.len() >= 3 && slice[0] == 0xFF && slice[1] == 0xD8 && slice[2] == 0xFF {
+                return "image/jpeg".to_string();
+            }
+            if slice.len() >= 8 && slice[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+                return "image/png".to_string();
+            }
+            if slice.len() >= 12 && &slice[0..4] == b"RIFF" && &slice[8..12] == b"WEBP" {
+                return "image/webp".to_string();
+            }
+            if slice.len() >= 6 && (&slice[0..6] == b"GIF87a" || &slice[0..6] == b"GIF89a") {
+                return "image/gif".to_string();
+            }
+            if slice.len() >= 4 && &slice[0..4] == b"%PDF" {
+                return "application/pdf".to_string();
+            }
+            if slice.len() >= 8 && &slice[4..8] == b"ftyp" {
+                return "video/mp4".to_string();
+            }
+        }
+    }
+    by_ext
 }
 
 fn guess_mime_type(file_name: &str) -> String {

@@ -48,10 +48,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 
 @Immutable
 enum class DriveTab(
@@ -91,7 +88,7 @@ fun FloatingNavBar(
                 .fillMaxWidth()
                 .height(66.dp)
                 .clip(CircleShape)
-                .border(width = 1.dp, color = HairlineBorder, shape = CircleShape),
+                .border(width = 1.dp, color = DriveTheme.colors.border, shape = CircleShape),
         ) {
             // Apply blur only on the backdrop layer so foreground icons and labels stay razor sharp.
             val backdropModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -105,8 +102,8 @@ fun FloatingNavBar(
                 modifier = backdropModifier.background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            InteractiveSurface.copy(alpha = 0.88f),
-                            InteractiveSurface.copy(alpha = 0.78f),
+                            DriveTheme.colors.surface.copy(alpha = 0.88f),
+                            DriveTheme.colors.surface.copy(alpha = 0.78f),
                         ),
                     ),
                 ),
@@ -134,10 +131,10 @@ fun FloatingNavBar(
                         .width(slotWidth)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(ElectricCyan.copy(alpha = 0.14f))
+                        .background(DriveTheme.colors.accent.copy(alpha = 0.14f))
                         .border(
                             width = 1.dp,
-                            color = ElectricCyan.copy(alpha = 0.28f),
+                            color = DriveTheme.colors.accent.copy(alpha = 0.28f),
                             shape = CircleShape,
                         ),
                 )
@@ -146,7 +143,7 @@ fun FloatingNavBar(
                     tabs.forEach { tab ->
                         val isSelected = tab == selectedTab
                         val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) ElectricCyan else TextMuted,
+                            targetValue = if (isSelected) DriveTheme.colors.accent else DriveTheme.colors.textMuted,
                             animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                             label = "nav-item-color",
                         )

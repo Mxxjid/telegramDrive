@@ -80,18 +80,8 @@ import com.mxxjid.telegramdrive.feature.drive.DriveFileItem
 import com.mxxjid.telegramdrive.feature.drive.DriveUiHelpers
 import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
 import com.mxxjid.telegramdrive.ui.components.EmptyStateCard
-import com.mxxjid.telegramdrive.ui.theme.AmberWarning
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
-import com.mxxjid.telegramdrive.ui.theme.RoseError
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 import com.mxxjid.telegramdrive.ui.util.Formatters
 
 @Composable
@@ -137,12 +127,12 @@ fun VaultTabScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBase)
+            .background(DriveTheme.colors.background)
             .statusBarsPadding(),
     ) {
         if (state.isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp)
+                CircularProgressIndicator(color = DriveTheme.colors.accent, strokeWidth = 2.5.dp)
             }
         } else {
             AnimatedContent(
@@ -194,26 +184,26 @@ fun VaultTabScreen(
         state.filePendingDelete?.let { file ->
             AlertDialog(
                 onDismissRequest = { onRequestDeleteFile(null) },
-                containerColor = InteractiveSurface,
-                title = { Text("Delete \"${file.name}\"?", color = TextPrimary) },
+                containerColor = DriveTheme.colors.surface,
+                title = { Text("Delete \"${file.name}\"?", color = DriveTheme.colors.textPrimary) },
                 text = {
                     Text(
                         "Remove this encrypted Vault file only from local storage or also delete the ciphertext message from Telegram.",
-                        color = TextSecondary,
+                        color = DriveTheme.colors.textSecondary,
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = { onConfirmDeleteFile(file, true) }) {
-                        Text("Delete from Telegram too", color = RoseError)
+                        Text("Delete from Telegram too", color = DriveTheme.colors.error)
                     }
                 },
                 dismissButton = {
                     Row {
                         TextButton(onClick = { onRequestDeleteFile(null) }) {
-                            Text("Cancel", color = TextSecondary)
+                            Text("Cancel", color = DriveTheme.colors.textSecondary)
                         }
                         TextButton(onClick = { onConfirmDeleteFile(file, false) }) {
-                            Text("Local only", color = ElectricCyan)
+                            Text("Local only", color = DriveTheme.colors.accent)
                         }
                     }
                 },
@@ -232,9 +222,9 @@ private fun VaultSetupContent(
 ) {
     val strength = state.strength
     val strengthColor = when (strength) {
-        VaultSecurityRules.PassphraseStrength.Weak -> RoseError
-        VaultSecurityRules.PassphraseStrength.Fair -> AmberWarning
-        VaultSecurityRules.PassphraseStrength.Strong -> EmeraldSuccess
+        VaultSecurityRules.PassphraseStrength.Weak -> DriveTheme.colors.error
+        VaultSecurityRules.PassphraseStrength.Fair -> DriveTheme.colors.warning
+        VaultSecurityRules.PassphraseStrength.Strong -> DriveTheme.colors.success
     }
     val animatedScore by animateFloatAsState(
         targetValue = if (state.passphraseInput.isEmpty()) 0f else strength.score,
@@ -253,14 +243,14 @@ private fun VaultSetupContent(
             modifier = Modifier
                 .size(56.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(EmeraldSuccess.copy(alpha = 0.14f))
-                .border(1.dp, EmeraldSuccess.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                .background(DriveTheme.colors.success.copy(alpha = 0.14f))
+                .border(1.dp, DriveTheme.colors.success.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.EnhancedEncryption,
                 contentDescription = null,
-                tint = EmeraldSuccess,
+                tint = DriveTheme.colors.success,
                 modifier = Modifier.size(28.dp),
             )
         }
@@ -269,13 +259,13 @@ private fun VaultSetupContent(
         Text(
             text = "Set up Zero-Knowledge Vault",
             style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
+            color = DriveTheme.colors.textPrimary,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "Files are encrypted client-side using streaming TDV1 AES-256-GCM (1 MiB seekable chunks) with Argon2id key derivation before leaving your device.",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = DriveTheme.colors.textSecondary,
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -283,22 +273,22 @@ private fun VaultSetupContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(AmberWarning.copy(alpha = 0.1f))
-                .border(1.dp, AmberWarning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .background(DriveTheme.colors.warning.copy(alpha = 0.1f))
+                .border(1.dp, DriveTheme.colors.warning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                 .padding(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Warning,
                 contentDescription = null,
-                tint = AmberWarning,
+                tint = DriveTheme.colors.warning,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = "Your passphrase is never stored on disk or Telegram. If lost, encrypted Vault files cannot be recovered.",
                 style = MaterialTheme.typography.bodySmall,
-                color = AmberWarning,
+                color = DriveTheme.colors.warning,
             )
         }
 
@@ -314,7 +304,7 @@ private fun VaultSetupContent(
                     Icon(
                         imageVector = if (state.passphraseVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = "Toggle visibility",
-                        tint = TextSecondary,
+                        tint = DriveTheme.colors.textSecondary,
                     )
                 }
             },
@@ -326,7 +316,7 @@ private fun VaultSetupContent(
         LinearProgressIndicator(
             progress = { animatedScore },
             color = strengthColor,
-            trackColor = InteractiveSurface,
+            trackColor = DriveTheme.colors.surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
@@ -336,7 +326,7 @@ private fun VaultSetupContent(
         Text(
             text = if (state.passphraseInput.isEmpty()) "Minimum ${VaultSecurityRules.MIN_PASSPHRASE_LENGTH} characters" else "Strength: ${strength.label}",
             style = MaterialTheme.typography.labelSmall,
-            color = if (state.passphraseInput.isEmpty()) TextMuted else strengthColor,
+            color = if (state.passphraseInput.isEmpty()) DriveTheme.colors.textMuted else strengthColor,
         )
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -352,7 +342,7 @@ private fun VaultSetupContent(
 
         state.errorMessage?.let { err ->
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = err, style = MaterialTheme.typography.bodySmall, color = RoseError)
+            Text(text = err, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.error)
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -360,14 +350,14 @@ private fun VaultSetupContent(
             onClick = onSetup,
             enabled = !state.isBusy,
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = ObsidianBase),
+            colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.success, contentColor = DriveTheme.colors.onAccent),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp),
         ) {
             if (state.isBusy) {
                 CircularProgressIndicator(
-                    color = ObsidianBase,
+                    color = DriveTheme.colors.onAccent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(18.dp),
                 )
@@ -398,14 +388,14 @@ private fun VaultLockedContent(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(EmeraldSuccess.copy(alpha = 0.14f))
-                .border(1.dp, EmeraldSuccess.copy(alpha = 0.35f), CircleShape),
+                .background(DriveTheme.colors.success.copy(alpha = 0.14f))
+                .border(1.dp, DriveTheme.colors.success.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = EmeraldSuccess,
+                tint = DriveTheme.colors.success,
                 modifier = Modifier.size(30.dp),
             )
         }
@@ -413,23 +403,23 @@ private fun VaultLockedContent(
         Text(
             text = "Vault Locked",
             style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
+            color = DriveTheme.colors.textPrimary,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "Zero-knowledge encryption key cleared from memory.",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = DriveTheme.colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "TDV1 · Argon2id + AES-256-GCM",
             style = MaterialTheme.typography.labelSmall,
-            color = EmeraldSuccess,
+            color = DriveTheme.colors.success,
             modifier = Modifier
                 .clip(CircleShape)
-                .background(EmeraldSuccess.copy(alpha = 0.12f))
-                .border(1.dp, EmeraldSuccess.copy(alpha = 0.3f), CircleShape)
+                .background(DriveTheme.colors.success.copy(alpha = 0.12f))
+                .border(1.dp, DriveTheme.colors.success.copy(alpha = 0.3f), CircleShape)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
         )
 
@@ -445,7 +435,7 @@ private fun VaultLockedContent(
                     Icon(
                         imageVector = if (state.passphraseVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = "Toggle visibility",
-                        tint = TextSecondary,
+                        tint = DriveTheme.colors.textSecondary,
                     )
                 }
             },
@@ -455,12 +445,12 @@ private fun VaultLockedContent(
 
         state.errorMessage?.let { err ->
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = err, style = MaterialTheme.typography.bodySmall, color = RoseError)
+            Text(text = err, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.error)
         }
 
         state.notice?.let { msg ->
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = msg, style = MaterialTheme.typography.bodySmall, color = AmberWarning)
+            Text(text = msg, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.warning)
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -468,14 +458,14 @@ private fun VaultLockedContent(
             onClick = onUnlock,
             enabled = !state.isBusy,
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianBase),
+            colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.accent, contentColor = DriveTheme.colors.onAccent),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp),
         ) {
             if (state.isBusy) {
                 CircularProgressIndicator(
-                    color = ObsidianBase,
+                    color = DriveTheme.colors.onAccent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(18.dp),
                 )
@@ -508,20 +498,20 @@ private fun VaultUnlockedContent(
                     Text(
                         text = "Vault",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
+                        color = DriveTheme.colors.textPrimary,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.LockOpen,
                             contentDescription = null,
-                            tint = EmeraldSuccess,
+                            tint = DriveTheme.colors.success,
                             modifier = Modifier.size(13.dp),
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Unlocked · Screen protected",
                             style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldSuccess,
+                            color = DriveTheme.colors.success,
                         )
                     }
                 }
@@ -529,8 +519,8 @@ private fun VaultUnlockedContent(
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(InteractiveSurface)
-                        .border(1.dp, EmeraldSuccess.copy(alpha = 0.45f), CircleShape)
+                        .background(DriveTheme.colors.surface)
+                        .border(1.dp, DriveTheme.colors.success.copy(alpha = 0.45f), CircleShape)
                         .clickable(onClick = onLock)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -538,14 +528,14 @@ private fun VaultUnlockedContent(
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
-                        tint = EmeraldSuccess,
+                        tint = DriveTheme.colors.success,
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Lock Vault",
                         style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
+                        color = DriveTheme.colors.textPrimary,
                     )
                 }
             }
@@ -556,15 +546,15 @@ private fun VaultUnlockedContent(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(InteractiveSurface)
-                        .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                        .background(DriveTheme.colors.surface)
+                        .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(12.dp))
                         .clickable(onClick = onClearNotice)
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = ElectricCyan, modifier = Modifier.weight(1f))
-                    Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.accent, modifier = Modifier.weight(1f))
+                    Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = DriveTheme.colors.textMuted)
                 }
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -608,8 +598,8 @@ private fun VaultUnlockedContent(
 
         FloatingActionButton(
             onClick = onUploadClick,
-            containerColor = EmeraldSuccess,
-            contentColor = ObsidianBase,
+            containerColor = DriveTheme.colors.success,
+            contentColor = DriveTheme.colors.onAccent,
             shape = RoundedCornerShape(18.dp),
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
             modifier = Modifier
@@ -632,8 +622,8 @@ private fun VaultFileRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(ElevatedCard)
-            .border(1.dp, EmeraldSuccess.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.success.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -642,28 +632,28 @@ private fun VaultFileRow(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(EmeraldSuccess.copy(alpha = 0.14f)),
+                .background(DriveTheme.colors.success.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(visual.icon, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(20.dp))
+            Icon(visual.icon, contentDescription = null, tint = DriveTheme.colors.success, modifier = Modifier.size(20.dp))
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = file.name,
                 style = MaterialTheme.typography.titleSmall,
-                color = TextPrimary,
+                color = DriveTheme.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "${Formatters.formatBytes(file.sizeBytes)} · TDV1${if (file.hasManifest) " · Split" else ""}",
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                color = EmeraldSuccess,
+                color = DriveTheme.colors.success,
             )
         }
         IconButton(onClick = onMoreClick) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = "Vault file actions", tint = TextSecondary)
+            Icon(Icons.Rounded.MoreVert, contentDescription = "Vault file actions", tint = DriveTheme.colors.textSecondary)
         }
     }
 }
@@ -685,9 +675,9 @@ private fun VaultFileDetailsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = InteractiveSurface.copy(alpha = 0.96f),
+        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
         scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineBorder) },
+        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
     ) {
         Column(
             modifier = Modifier
@@ -696,17 +686,17 @@ private fun VaultFileDetailsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(file.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(file.name, style = MaterialTheme.typography.titleMedium, color = DriveTheme.colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 text = "Plaintext: ${Formatters.formatBytes(file.sizeBytes)}" +
                     (remoteEncSize?.let { " · Ciphertext: ${Formatters.formatBytes(it)}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                color = TextSecondary,
+                color = DriveTheme.colors.textSecondary,
             )
             Text(
                 text = "Encrypted with TDV1 AES-256-GCM (1 MiB seekable chunks)",
                 style = MaterialTheme.typography.labelSmall,
-                color = EmeraldSuccess,
+                color = DriveTheme.colors.success,
             )
             Spacer(modifier = Modifier.height(6.dp))
             if (canPreview) {
@@ -714,7 +704,7 @@ private fun VaultFileDetailsSheet(
                     onClick = onOpen,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = ObsidianBase),
+                    colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.success, contentColor = DriveTheme.colors.onAccent),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -725,7 +715,7 @@ private fun VaultFileDetailsSheet(
                 onClick = onDownload,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianBase),
+                colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.accent, contentColor = DriveTheme.colors.onAccent),
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
@@ -735,8 +725,8 @@ private fun VaultFileDetailsSheet(
                 onClick = onDelete,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, RoseError.copy(alpha = 0.5f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseError),
+                border = BorderStroke(1.dp, DriveTheme.colors.error.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DriveTheme.colors.error),
             ) {
                 Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))

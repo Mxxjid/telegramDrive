@@ -55,17 +55,8 @@ import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
 import com.mxxjid.telegramdrive.ui.components.EmptyStateCard
 import com.mxxjid.telegramdrive.ui.components.ErrorStateCard
 import com.mxxjid.telegramdrive.ui.components.ShimmerBox
-import com.mxxjid.telegramdrive.ui.theme.AmberWarning
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 import com.mxxjid.telegramdrive.ui.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,14 +74,14 @@ fun MediaTimelineScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBase)
+            .background(DriveTheme.colors.background)
             .statusBarsPadding(),
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(
                 text = "Media",
                 style = MaterialTheme.typography.headlineSmall,
-                color = TextPrimary,
+                color = DriveTheme.colors.textPrimary,
             )
             Spacer(modifier = Modifier.height(12.dp))
             Row(
@@ -100,12 +91,12 @@ fun MediaTimelineScreen(
                 MediaTabFilter.entries.forEach { filter ->
                     val selected = filter == state.filter
                     val bg by animateColorAsState(
-                        targetValue = if (selected) ElectricCyan.copy(alpha = 0.16f) else ElevatedCard,
+                        targetValue = if (selected) DriveTheme.colors.accent.copy(alpha = 0.16f) else DriveTheme.colors.card,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                         label = "media-filter-bg",
                     )
                     val border by animateColorAsState(
-                        targetValue = if (selected) ElectricCyan.copy(alpha = 0.45f) else HairlineBorder,
+                        targetValue = if (selected) DriveTheme.colors.accent.copy(alpha = 0.45f) else DriveTheme.colors.border,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                         label = "media-filter-border",
                     )
@@ -120,7 +111,7 @@ fun MediaTimelineScreen(
                         Text(
                             text = filter.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) ElectricCyan else TextSecondary,
+                            color = if (selected) DriveTheme.colors.accent else DriveTheme.colors.textSecondary,
                         )
                     }
                 }
@@ -194,7 +185,7 @@ fun MediaTimelineScreen(
                                     Text(
                                         text = "Continue Watching",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = TextPrimary,
+                                        color = DriveTheme.colors.textPrimary,
                                         modifier = Modifier.padding(bottom = 10.dp),
                                     )
                                     LazyRow(
@@ -246,15 +237,15 @@ private fun ContinueWatchingCard(
         modifier = Modifier
             .width(190.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(102.dp)
-                .background(InteractiveSurface),
+                .background(DriveTheme.colors.surface),
         ) {
             AsyncImage(
                 model = TelegramPreviewKey(fileId = item.file.id, mimeType = "image/jpeg"),
@@ -278,13 +269,13 @@ private fun ContinueWatchingCard(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.7f), CircleShape),
+                    .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.7f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume",
-                    tint = ElectricCyan,
+                    tint = DriveTheme.colors.accent,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -294,13 +285,13 @@ private fun ContinueWatchingCard(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .height(3.dp)
-                    .background(HairlineBorder),
+                    .background(DriveTheme.colors.border),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(item.progressFraction)
                         .height(3.dp)
-                        .background(ElectricCyan),
+                        .background(DriveTheme.colors.accent),
                 )
             }
         }
@@ -308,7 +299,7 @@ private fun ContinueWatchingCard(
             Text(
                 text = item.file.name,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = TextPrimary,
+                color = DriveTheme.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -320,7 +311,7 @@ private fun ContinueWatchingCard(
                     "Resume ${Formatters.formatDuration(item.positionMs / 1000L)}"
                 },
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                color = ElectricCyan,
+                color = DriveTheme.colors.accent,
             )
         }
     }
@@ -333,9 +324,9 @@ private fun MediaGridTile(
     onClick: () -> Unit,
 ) {
     val accent = when {
-        item.isVideo -> ElectricCyan
-        item.isAudio -> AmberWarning
-        else -> EmeraldSuccess
+        item.isVideo -> DriveTheme.colors.accent
+        item.isAudio -> DriveTheme.colors.warning
+        else -> DriveTheme.colors.success
     }
     val fallbackIcon = when {
         item.isVideo -> Icons.Rounded.Videocam
@@ -348,8 +339,8 @@ private fun MediaGridTile(
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
         Icon(
@@ -388,14 +379,14 @@ private fun MediaGridTile(
                 Text(
                     text = Formatters.formatBytes(item.sizeBytes),
                     style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                    color = TextPrimary,
+                    color = DriveTheme.colors.textPrimary,
                     maxLines = 1,
                 )
                 if (item.isVideo) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = DriveTheme.colors.accent,
                         modifier = Modifier.size(14.dp),
                     )
                 }

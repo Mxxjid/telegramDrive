@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,17 +23,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -47,17 +53,19 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
-import coil3.compose.AsyncImage
 import com.mxxjid.telegramdrive.di.AppContainer
 import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
 import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
+import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
 import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
 import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
 import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
 import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
+import com.mxxjid.telegramdrive.ui.theme.RoseError
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 import com.mxxjid.telegramdrive.ui.theme.TextPrimary
 import com.mxxjid.telegramdrive.ui.theme.TextSecondary
@@ -66,14 +74,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
-private const val MAX_IN_MEMORY_ENCRYPTED_PHOTO_BYTES = 16 * 1024 * 1024
+private const val MAX_PHOTO_STREAM_BYTES = 24 * 1024 * 1024
 private const val STREAM_CHUNK_BYTES = 512 * 1024
+private const val MAX_DECODED_DIMENSION = 2048
+
+private sealed interface PhotoLoadState {
+    data object Loading : PhotoLoadState
+    data class Ready(val bitmap: Bitmap) : PhotoLoadState
+    data class Error(val detail: String) : PhotoLoadState
+}
 
 @Composable
 fun PhotoViewerScreen(
     photos: List<MediaViewerTarget>,
     initialIndex: Int,
-    imageLoader: ImageLoader,
+    @Suppress("UNUSED_PARAMETER") imageLoader: ImageLoader,
     container: AppContainer,
     onClose: () -> Unit,
 ) {
@@ -100,7 +115,6 @@ fun PhotoViewerScreen(
             val photo = photos[page]
             ZoomablePhotoPage(
                 photo = photo,
-                imageLoader = imageLoader,
                 container = container,
             )
         }
@@ -162,11 +176,65 @@ fun PhotoViewerScreen(
 @Composable
 private fun ZoomablePhotoPage(
     photo: MediaViewerTarget,
-    imageLoader: ImageLoader,
     container: AppContainer,
 ) {
     var scale by remember(photo.fileId) { mutableFloatStateOf(1f) }
     var offset by remember(photo.fileId) { mutableStateOf(Offset.Zero) }
+    var retryNonce by remember(photo.fileId) { mutableIntStateOf(0) }
+
+    // Stream both regular photos and encrypted Vault photos via readMediaStreamRange in 512 KiB chunks.
+    // Never call fetchFilePreview on encrypted Vault items, and never swallow real error details.
+    val loadState by produceState<PhotoLoadState>(
+        initialValue = PhotoLoadState.Loading,
+        photo.fileId,
+        photo.sizeBytes,
+        retryNonce,
+    ) {
+        value = PhotoLoadState.Loading
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val engine = container.getEngine().getOrThrow()
+                val targetLimit = if (photo.sizeBytes > 0L) {
+                    photo.sizeBytes.coerceAtMost(MAX_PHOTO_STREAM_BYTES.toLong())
+                } else {
+                    MAX_PHOTO_STREAM_BYTES.toLong()
+                }
+                val out = ByteArrayOutputStream()
+                var cursor = 0L
+                while (cursor < targetLimit) {
+                    val want = (targetLimit - cursor).coerceAtMost(STREAM_CHUNK_BYTES.toLong())
+                    val chunk = engine.readMediaStreamRange(
+                        fileId = photo.fileId,
+                        offset = cursor.toULong(),
+                        length = want.toUInt(),
+                    )
+                    if (chunk.isEmpty()) break
+                    out.write(chunk)
+                    cursor += chunk.size.toLong()
+                    if (chunk.size.toLong() < want) break
+                }
+                val bytes = out.toByteArray()
+                if (bytes.isEmpty()) {
+                    error("No image bytes received (file size=${photo.sizeBytes}, encrypted=${photo.isEncrypted})")
+                }
+                decodeDownsampledBitmap(bytes, MAX_DECODED_DIMENSION)
+                    ?: error(
+                        "Image decoding failed (${bytes.size} bytes received, header=${
+                            bytes.take(4).joinToString(" ") { "%02X".format(it) }
+                        })",
+                    )
+            }.fold(
+                onSuccess = { PhotoLoadState.Ready(it) },
+                onFailure = { err ->
+                    PhotoLoadState.Error(
+                        err.message?.takeIf { it.isNotBlank() }
+                            ?: err::class.simpleName
+                            ?: "Unknown error loading photo",
+                    )
+                },
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -196,60 +264,78 @@ private fun ZoomablePhotoPage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val zoomModifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
+        when (val state = loadState) {
+            PhotoLoadState.Loading -> {
+                CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp)
             }
 
-        if (photo.isEncrypted) {
-            // Zero-knowledge path: decrypt in memory without caching plaintext pixels to disk.
-            val bitmapState by produceState<Pair<Bitmap?, Boolean>>(initialValue = null to true, photo.fileId) {
-                val bmp = withContext(Dispatchers.IO) {
-                    val engine = container.getEngine().getOrNull() ?: return@withContext null
-                    val maxLen = photo.sizeBytes.coerceAtMost(MAX_IN_MEMORY_ENCRYPTED_PHOTO_BYTES.toLong())
-                    val out = ByteArrayOutputStream()
-                    var cursor = 0L
-                    while (cursor < maxLen) {
-                        val want = (maxLen - cursor).coerceAtMost(STREAM_CHUNK_BYTES.toLong())
-                        val chunk = runCatching {
-                            engine.readMediaStreamRange(photo.fileId, cursor.toULong(), want.toUInt())
-                        }.getOrNull() ?: break
-                        if (chunk.isEmpty()) break
-                        out.write(chunk)
-                        cursor += chunk.size.toLong()
-                    }
-                    val bytes = out.toByteArray()
-                    if (bytes.isEmpty()) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }
-                value = bmp to false
-            }
-            val (bmp, loading) = bitmapState
-            when {
-                loading -> CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp)
-                bmp != null -> Image(
-                    bitmap = bmp.asImageBitmap(),
+            is PhotoLoadState.Ready -> {
+                Image(
+                    bitmap = state.bitmap.asImageBitmap(),
                     contentDescription = photo.name,
                     contentScale = ContentScale.Fit,
-                    modifier = zoomModifier,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
                 )
-                else -> Text("Unable to decrypt photo", color = TextSecondary)
             }
-        } else {
-            AsyncImage(
-                model = TelegramPreviewKey(
-                    fileId = photo.fileId,
-                    maxBytes = TelegramPreviewKey.FULL_PHOTO_MAX_BYTES,
-                    mimeType = photo.mimeType,
-                ),
-                imageLoader = imageLoader,
-                contentDescription = photo.name,
-                contentScale = ContentScale.Fit,
-                modifier = zoomModifier,
-            )
+
+            is PhotoLoadState.Error -> {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ElevatedCard)
+                        .border(1.dp, RoseError.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = RoseError,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = if (photo.isEncrypted) "Vault Decryption Error" else "Failed to Load Photo",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = state.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedButton(onClick = { retryNonce++ }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElectricCyan)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry", color = ElectricCyan)
+                    }
+                }
+            }
         }
     }
+}
+
+private fun decodeDownsampledBitmap(bytes: ByteArray, maxDimension: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
+        sampleSize *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }

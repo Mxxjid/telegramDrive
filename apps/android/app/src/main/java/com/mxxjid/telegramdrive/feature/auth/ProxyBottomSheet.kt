@@ -38,15 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
-import com.mxxjid.telegramdrive.ui.theme.RoseError
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,9 +59,9 @@ fun Socks5ProxySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = InteractiveSurface.copy(alpha = 0.96f),
+        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
         scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineBorder) },
+        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
     ) {
         Column(
             modifier = Modifier
@@ -87,23 +79,23 @@ fun Socks5ProxySheet(
                     Text(
                         text = "SOCKS5 Proxy",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = DriveTheme.colors.textPrimary,
                     )
                     Text(
                         text = "Credentials stay encrypted in Android Keystore",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
+                        color = DriveTheme.colors.textMuted,
                     )
                 }
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianBase,
-                        checkedTrackColor = ElectricCyan,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = ElevatedCard,
-                        uncheckedBorderColor = HairlineBorder,
+                        checkedThumbColor = DriveTheme.colors.onAccent,
+                        checkedTrackColor = DriveTheme.colors.accent,
+                        uncheckedThumbColor = DriveTheme.colors.textSecondary,
+                        uncheckedTrackColor = DriveTheme.colors.card,
+                        uncheckedBorderColor = DriveTheme.colors.border,
                     ),
                 )
             }
@@ -116,7 +108,7 @@ fun Socks5ProxySheet(
                     value = host,
                     onValueChange = { host = it },
                     label = { Text("Host / IP") },
-                    placeholder = { Text("127.0.0.1", color = TextMuted) },
+                    placeholder = { Text("127.0.0.1", color = DriveTheme.colors.textMuted) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = obsidianFieldColors(),
@@ -126,7 +118,7 @@ fun Socks5ProxySheet(
                     value = port,
                     onValueChange = { port = it.filter(Char::isDigit).take(5) },
                     label = { Text("Port") },
-                    placeholder = { Text("1080", color = TextMuted) },
+                    placeholder = { Text("1080", color = DriveTheme.colors.textMuted) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(12.dp),
@@ -156,7 +148,7 @@ fun Socks5ProxySheet(
                         Icon(
                             imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = "Toggle password",
-                            tint = TextSecondary,
+                            tint = DriveTheme.colors.textSecondary,
                         )
                     }
                 },
@@ -169,7 +161,7 @@ fun Socks5ProxySheet(
                 Text(
                     text = errorMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = RoseError,
+                    color = DriveTheme.colors.error,
                 )
             }
 
@@ -192,8 +184,8 @@ fun Socks5ProxySheet(
                     .height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricCyan,
-                    contentColor = ObsidianBase,
+                    containerColor = DriveTheme.colors.accent,
+                    contentColor = DriveTheme.colors.onAccent,
                 ),
             ) {
                 Text(text = if (enabled) "Save & Enable Proxy" else "Save Proxy Settings")
@@ -218,9 +210,9 @@ fun CustomApiCredentialsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = InteractiveSurface.copy(alpha = 0.96f),
+        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
         scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineBorder) },
+        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
     ) {
         Column(
             modifier = Modifier
@@ -232,12 +224,12 @@ fun CustomApiCredentialsSheet(
             Text(
                 text = "Custom Telegram API Credentials",
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
+                color = DriveTheme.colors.textPrimary,
             )
             Text(
                 text = "Optional override from my.telegram.org. Stored encrypted in Android Keystore.",
                 style = MaterialTheme.typography.bodySmall,
-                color = TextMuted,
+                color = DriveTheme.colors.textMuted,
             )
 
             OutlinedTextField(
@@ -266,7 +258,7 @@ fun CustomApiCredentialsSheet(
                 Text(
                     text = errorMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = RoseError,
+                    color = DriveTheme.colors.error,
                 )
             }
 
@@ -277,8 +269,8 @@ fun CustomApiCredentialsSheet(
                     .height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricCyan,
-                    contentColor = ObsidianBase,
+                    containerColor = DriveTheme.colors.accent,
+                    contentColor = DriveTheme.colors.onAccent,
                 ),
             ) {
                 Text(text = "Save API Credentials")
@@ -289,13 +281,13 @@ fun CustomApiCredentialsSheet(
 
 @Composable
 internal fun obsidianFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = ElectricCyan,
-    unfocusedBorderColor = HairlineBorder,
-    focusedContainerColor = ElevatedCard,
-    unfocusedContainerColor = ElevatedCard,
-    focusedTextColor = TextPrimary,
-    unfocusedTextColor = TextPrimary,
-    focusedLabelColor = ElectricCyan,
-    unfocusedLabelColor = TextSecondary,
-    cursorColor = ElectricCyan,
+    focusedBorderColor = DriveTheme.colors.accent,
+    unfocusedBorderColor = DriveTheme.colors.border,
+    focusedContainerColor = DriveTheme.colors.card,
+    unfocusedContainerColor = DriveTheme.colors.card,
+    focusedTextColor = DriveTheme.colors.textPrimary,
+    unfocusedTextColor = DriveTheme.colors.textPrimary,
+    focusedLabelColor = DriveTheme.colors.accent,
+    unfocusedLabelColor = DriveTheme.colors.textSecondary,
+    cursorColor = DriveTheme.colors.accent,
 )

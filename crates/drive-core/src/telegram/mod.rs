@@ -12,7 +12,7 @@ use crate::error::DriveError;
 use crate::models::ProxyConfig;
 
 pub use auth::{AuthState, TelegramClient};
-pub use gateway::{DriveChannel, GrammersGateway, UPLOAD_CHUNK_SIZE};
+pub use gateway::{is_valid_image_bytes, DriveChannel, GrammersGateway, UPLOAD_CHUNK_SIZE};
 pub use range::{
     fetch_aligned_range, plan_aligned_requests, AlignedRequest, MTPROTO_MAX_CHUNK_SIZE,
     MTPROTO_OFFSET_ALIGNMENT,

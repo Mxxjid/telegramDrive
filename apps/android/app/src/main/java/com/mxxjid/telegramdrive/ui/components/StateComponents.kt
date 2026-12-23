@@ -43,18 +43,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.mxxjid.telegramdrive.ui.theme.AmberWarning
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
-import com.mxxjid.telegramdrive.ui.theme.RoseError
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier) {
@@ -68,8 +58,8 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         ),
         label = "shimmer-offset",
     )
-    val startColor = ElevatedCard
-    val midColor = InteractiveSurface
+    val startColor = DriveTheme.colors.card
+    val midColor = DriveTheme.colors.surface
     val brush = Brush.horizontalGradient(
         colors = listOf(startColor, midColor, startColor),
         startX = -200f + translate * 800f,
@@ -79,7 +69,7 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(brush)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp)),
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp)),
     )
 }
 
@@ -92,22 +82,22 @@ fun OfflineBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(AmberWarning.copy(alpha = 0.12f))
-            .border(1.dp, AmberWarning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .background(DriveTheme.colors.warning.copy(alpha = 0.12f))
+            .border(1.dp, DriveTheme.colors.warning.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = Icons.Rounded.CloudOff,
             contentDescription = null,
-            tint = AmberWarning,
+            tint = DriveTheme.colors.warning,
             modifier = Modifier.size(18.dp),
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
-            color = AmberWarning,
+            color = DriveTheme.colors.warning,
         )
     }
 }
@@ -123,31 +113,31 @@ fun ErrorStateCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(ElevatedCard)
-            .border(1.dp, RoseError.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.error.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             imageVector = Icons.Rounded.ErrorOutline,
             contentDescription = null,
-            tint = RoseError,
+            tint = DriveTheme.colors.error,
             modifier = Modifier.size(28.dp),
         )
         Spacer(modifier = Modifier.height(10.dp))
-        Text(text = title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+        Text(text = title, style = MaterialTheme.typography.titleMedium, color = DriveTheme.colors.textPrimary)
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = DriveTheme.colors.textSecondary,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(14.dp))
         OutlinedButton(
             onClick = onRetry,
-            border = androidx.compose.foundation.BorderStroke(1.dp, RoseError.copy(alpha = 0.5f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseError),
+            border = androidx.compose.foundation.BorderStroke(1.dp, DriveTheme.colors.error.copy(alpha = 0.5f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = DriveTheme.colors.error),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Refresh,
@@ -172,8 +162,8 @@ fun EmptyStateCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(18.dp))
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -181,14 +171,14 @@ fun EmptyStateCard(
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)
-                .background(InteractiveSurface)
-                .border(1.dp, HairlineBorder, CircleShape),
+                .background(DriveTheme.colors.surface)
+                .border(1.dp, DriveTheme.colors.border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = TextSecondary,
+                tint = DriveTheme.colors.textSecondary,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -196,14 +186,14 @@ fun EmptyStateCard(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
+            color = DriveTheme.colors.textPrimary,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = description,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = DriveTheme.colors.textSecondary,
             textAlign = TextAlign.Center,
         )
         if (!badge.isNullOrBlank()) {
@@ -211,11 +201,11 @@ fun EmptyStateCard(
             Text(
                 text = badge,
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                color = ElectricCyan,
+                color = DriveTheme.colors.accent,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(ElectricCyan.copy(alpha = 0.12f))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.25f), CircleShape)
+                    .background(DriveTheme.colors.accent.copy(alpha = 0.12f))
+                    .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.25f), CircleShape)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
@@ -233,15 +223,15 @@ fun EngineStatusCard(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val credColor: Color = if (hasBuiltInCredentials) EmeraldSuccess else AmberWarning
+    val credColor: Color = if (hasBuiltInCredentials) DriveTheme.colors.success else DriveTheme.colors.warning
     val credLabel = if (hasBuiltInCredentials) "API Keys Bundled" else "No Built-in API Keys"
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(20.dp))
+            .background(DriveTheme.colors.card)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(20.dp))
             .padding(18.dp),
     ) {
         Row(
@@ -254,14 +244,14 @@ fun EngineStatusCard(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ElectricCyan.copy(alpha = 0.14f))
-                        .border(1.dp, ElectricCyan.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                        .background(DriveTheme.colors.accent.copy(alpha = 0.14f))
+                        .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Memory,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = DriveTheme.colors.accent,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -270,12 +260,12 @@ fun EngineStatusCard(
                     Text(
                         text = "Core Engine Status",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = DriveTheme.colors.textPrimary,
                     )
                     Text(
                         text = "Rust UniFFI v$version",
                         style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                        color = TextSecondary,
+                        color = DriveTheme.colors.textSecondary,
                     )
                 }
             }
@@ -336,8 +326,8 @@ fun EngineStatusCard(
                 onClick = onCreateTestFolder,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricCyan,
-                    contentColor = ObsidianBase,
+                    containerColor = DriveTheme.colors.accent,
+                    contentColor = DriveTheme.colors.onAccent,
                 ),
                 shape = RoundedCornerShape(12.dp),
             ) {
@@ -350,14 +340,14 @@ fun EngineStatusCard(
                 Text(
                     text = "Test Local Folder",
                     style = MaterialTheme.typography.labelMedium,
-                    color = ObsidianBase,
+                    color = DriveTheme.colors.onAccent,
                 )
             }
 
             OutlinedButton(
                 onClick = onRefresh,
-                border = androidx.compose.foundation.BorderStroke(1.dp, HairlineBorder),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DriveTheme.colors.border),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DriveTheme.colors.textPrimary),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Icon(
@@ -379,8 +369,8 @@ private fun MetricTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(InteractiveSurface)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+            .background(DriveTheme.colors.surface)
+            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(12.dp))
             .padding(vertical = 10.dp, horizontal = 12.dp),
     ) {
         Text(
@@ -388,13 +378,13 @@ private fun MetricTile(
             style = MaterialTheme.typography.titleMedium.merge(TabularNumStyle).copy(
                 fontWeight = FontWeight.SemiBold,
             ),
-            color = TextPrimary,
+            color = DriveTheme.colors.textPrimary,
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = TextMuted,
+            color = DriveTheme.colors.textMuted,
         )
     }
 }
