@@ -1,0 +1,220 @@
+//! Domain models for Telegram Cloud Drive.
+
+use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::DriveError;
+
+/// Returns the current Unix timestamp in seconds.
+pub fn current_timestamp_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Telegram backing destination for a logical folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StorageSource {
+    SavedMessages,
+    PrivateChannel { chat_id: i64 },
+    SupergroupTopic { chat_id: i64, topic_id: i32 },
+}
+
+/// Logical folder entry stored in the local SQLite index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderNode {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub source: StorageSource,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Logical file entry indexed locally and backed by one or more Telegram messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileNode {
+    pub id: String,
+    pub folder_id: Option<String>,
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub telegram_chat_id: i64,
+    pub telegram_message_id: i64,
+    pub telegram_file_unique_id: Option<String>,
+    pub sha256: Option<String>,
+    pub is_encrypted: bool,
+    pub manifest_json: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Individual Telegram message part inside a split (>2 GiB) upload manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkPart {
+    pub index: u32,
+    pub message_id: i64,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+/// Ordered manifest describing a file split across multiple Telegram messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkManifest {
+    pub version: u32,
+    pub original_size: u64,
+    pub original_sha256: String,
+    pub chunk_size: u64,
+    pub parts: Vec<ChunkPart>,
+}
+
+/// Direction of a queued transfer job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    Upload,
+    Download,
+}
+
+impl TransferDirection {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Upload => "upload",
+            Self::Download => "download",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Result<Self, DriveError> {
+        match value {
+            "upload" => Ok(Self::Upload),
+            "download" => Ok(Self::Download),
+            other => Err(DriveError::Storage(format!(
+                "unknown transfer direction: {other}"
+            ))),
+        }
+    }
+}
+
+/// Persistent lifecycle state for a transfer job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferStatus {
+    Queued,
+    Running,
+    Paused,
+    RateLimited,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl TransferStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::RateLimited => "rate_limited",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Result<Self, DriveError> {
+        match value {
+            "queued" => Ok(Self::Queued),
+            "running" => Ok(Self::Running),
+            "paused" => Ok(Self::Paused),
+            "rate_limited" => Ok(Self::RateLimited),
+            "completed" => Ok(Self::Completed),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            other => Err(DriveError::Storage(format!(
+                "unknown transfer status: {other}"
+            ))),
+        }
+    }
+}
+
+/// Persisted upload/download task managed by the transfer queue and scheduler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferTask {
+    pub id: String,
+    pub direction: TransferDirection,
+    pub status: TransferStatus,
+    pub local_path: String,
+    pub target_folder_id: Option<String>,
+    pub file_id: Option<String>,
+    pub file_name: String,
+    pub total_bytes: u64,
+    pub transferred_bytes: u64,
+    pub priority: i32,
+    pub retry_count: u32,
+    pub next_retry_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Optional SOCKS5 proxy configuration prepared for the Phase 2 MTProto transport.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+impl fmt::Debug for ProxyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProxyConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+/// Supported sort columns for listing files within a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileSortField {
+    Name,
+    SizeBytes,
+    #[default]
+    UpdatedAt,
+    CreatedAt,
+}
+
+impl FileSortField {
+    pub(crate) const fn sql_expr(self) -> &'static str {
+        match self {
+            Self::Name => "name COLLATE NOCASE",
+            Self::SizeBytes => "size_bytes",
+            Self::UpdatedAt => "updated_at",
+            Self::CreatedAt => "created_at",
+        }
+    }
+}
+
+/// Sort direction for paginated queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortOrder {
+    Asc,
+    #[default]
+    Desc,
+}
+
+impl SortOrder {
+    pub(crate) const fn sql_keyword(self) -> &'static str {
+        match self {
+            Self::Asc => "ASC",
+            Self::Desc => "DESC",
+        }
+    }
+}

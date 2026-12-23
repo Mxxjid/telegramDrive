@@ -1,0 +1,64 @@
+//! Abstract Telegram transport boundary implemented by `grammers` in Phase 2.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use crate::error::DriveError;
+use crate::models::{StorageSource, TransferTask};
+
+/// Thread-safe callback invoked with cumulative transferred bytes during an upload.
+pub type ProgressCallback = Arc<dyn Fn(u64) + Send + Sync>;
+
+/// Metadata returned by the Telegram transport after a successful upload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedFile {
+    pub telegram_chat_id: i64,
+    pub telegram_message_id: i64,
+    pub telegram_file_unique_id: Option<String>,
+    pub size_bytes: u64,
+}
+
+/// Remote file descriptor returned when indexing a Telegram storage source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFileEntry {
+    pub telegram_chat_id: i64,
+    pub telegram_message_id: i64,
+    pub telegram_file_unique_id: Option<String>,
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub created_at: i64,
+}
+
+/// Transport-agnostic gateway isolating `drive-core` from concrete MTProto implementations.
+#[async_trait]
+pub trait TelegramGateway: Send + Sync {
+    /// Streams a file or chunk described by `task` to the target Telegram `source`.
+    async fn upload_file(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError>;
+
+    /// Downloads up to `limit` bytes starting at `offset` for the given Telegram message.
+    async fn download_range(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<u8>, DriveError>;
+
+    /// Lists remote files available in `source`, optionally paging older than `offset_message_id`.
+    async fn list_remote_files(
+        &self,
+        source: &StorageSource,
+        limit: usize,
+        offset_message_id: Option<i64>,
+    ) -> Result<Vec<RemoteFileEntry>, DriveError>;
+
+    /// Deletes a single Telegram message backing a file or chunk.
+    async fn delete_message(&self, chat_id: i64, message_id: i64) -> Result<(), DriveError>;
+}
