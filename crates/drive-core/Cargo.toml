@@ -15,4 +15,9 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 rand = "0.8"
 sha2 = "0.10"
+md5 = "0.8"
 tracing = "0.1"
+grammers-client = { version = "0.12", features = ["proxy"] }
+grammers-mtsender = { version = "0.12", features = ["proxy"] }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-tl-types = "0.12"

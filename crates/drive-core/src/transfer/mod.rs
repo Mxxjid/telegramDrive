@@ -1,3 +1,4 @@
-//! Transfer scheduling and reactive event streaming.
+//! Transfer scheduling, streaming chunk splitting, and reactive event streaming.
 
 pub mod scheduler;
+pub mod splitter;

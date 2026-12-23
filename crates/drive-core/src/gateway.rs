@@ -28,6 +28,7 @@ pub struct RemoteFileEntry {
     pub name: String,
     pub mime_type: String,
     pub size_bytes: u64,
+    pub caption: Option<String>,
     pub created_at: i64,
 }
 

@@ -257,6 +257,33 @@ impl Database {
         Ok(file)
     }
 
+    /// Finds an indexed file matching a Telegram `(chat_id, message_id)` pair.
+    pub fn find_file_by_telegram_ref(
+        &self,
+        telegram_chat_id: i64,
+        telegram_message_id: i64,
+    ) -> Result<Option<FileNode>, DriveError> {
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {FILE_COLUMNS} FROM files
+             WHERE telegram_chat_id = ?1 AND telegram_message_id = ?2
+             LIMIT 1"
+        );
+        let file = conn
+            .query_row(&sql, params![telegram_chat_id, telegram_message_id], row_to_file)
+            .optional()?;
+        Ok(file)
+    }
+
+    /// Lists all indexed files belonging to a Telegram chat ID (used during source sync reconciliation).
+    pub fn list_files_by_chat(&self, telegram_chat_id: i64) -> Result<Vec<FileNode>, DriveError> {
+        let conn = self.lock_conn()?;
+        let sql = format!("SELECT {FILE_COLUMNS} FROM files WHERE telegram_chat_id = ?1");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![telegram_chat_id], row_to_file)?;
+        collect_rows(rows)
+    }
+
     /// Lists files inside a folder (or root when `folder_id` is `None`) with pagination and sorting.
     pub fn list_files_in_folder(
         &self,
