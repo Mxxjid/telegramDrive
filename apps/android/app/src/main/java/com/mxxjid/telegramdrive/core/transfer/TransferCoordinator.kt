@@ -136,7 +136,7 @@ class TransferCoordinator(
         }
     }
 
-    fun enqueueUploads(uris: List<Uri>, folderId: String?) {
+    fun enqueueUploads(uris: List<Uri>, folderId: String?, encryptVault: Boolean = false) {
         if (uris.isEmpty()) return
         scope.launch {
             val engine = engineProvider().getOrElse { err ->
@@ -152,7 +152,7 @@ class TransferCoordinator(
                     engine.enqueueUpload(
                         localPath = staged.file.absolutePath,
                         folderId = folderId,
-                        encryptVault = false,
+                        encryptVault = encryptVault,
                     )
                 }.onSuccess {
                     queuedCount++
@@ -165,9 +165,9 @@ class TransferCoordinator(
                 refreshFromDb(engine)
                 TransferForegroundService.start(context)
                 _lastNotice.value = if (queuedCount == 1) {
-                    "Queued 1 upload"
+                    if (encryptVault) "Queued 1 encrypted Vault upload" else "Queued 1 upload"
                 } else {
-                    "Queued $queuedCount uploads"
+                    if (encryptVault) "Queued $queuedCount encrypted Vault uploads" else "Queued $queuedCount uploads"
                 }
             }
         }

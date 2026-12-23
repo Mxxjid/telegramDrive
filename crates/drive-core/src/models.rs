@@ -48,6 +48,7 @@ pub struct FileNode {
     pub telegram_file_unique_id: Option<String>,
     pub sha256: Option<String>,
     pub is_encrypted: bool,
+    pub encrypted_size_bytes: Option<u64>,
     pub manifest_json: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -157,6 +158,7 @@ pub struct TransferTask {
     pub retry_count: u32,
     pub next_retry_at: Option<i64>,
     pub last_error: Option<String>,
+    pub encrypt_vault: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -217,4 +219,32 @@ impl SortOrder {
             Self::Desc => "DESC",
         }
     }
+}
+
+/// Filter applied when listing non-encrypted media entries for the Media timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MediaFilter {
+    #[default]
+    All,
+    Video,
+    Photo,
+    Audio,
+}
+
+/// Saved Media3 playback progress for resuming unfinished videos or audio tracks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackPosition {
+    pub file_id: String,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub updated_at: i64,
+}
+
+/// Joined Continue Watching record combining a media file with its saved position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContinueWatchingEntry {
+    pub file: FileNode,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub updated_at: i64,
 }

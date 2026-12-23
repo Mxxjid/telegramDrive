@@ -2,3 +2,4 @@
 
 pub mod scheduler;
 pub mod splitter;
+pub mod stream;

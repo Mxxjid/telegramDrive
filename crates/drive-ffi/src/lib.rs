@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drive_core::{
-    current_timestamp_secs, AppCredentials, AuthState, ClientConfig, Database, DriveChannel,
-    DriveError, FileNode, FileSortField, FolderNode, GrammersGateway, ProxyConfig,
-    SchedulerConfig, SortOrder, StorageSource, SyncEngine, TelegramClient, TelegramGateway,
-    TransferDirection, TransferEvent, TransferScheduler, TransferStatus, TransferTask,
+    current_timestamp_secs, AppCredentials, AuthState, ClientConfig, ContinueWatchingEntry,
+    Database, DriveChannel, DriveError, FileNode, FileSortField, FolderNode, GrammersGateway,
+    MediaFilter, MediaStreamReader, PlaybackPosition, ProxyConfig, SchedulerConfig, SortOrder,
+    StorageSource, SyncEngine, TelegramClient, TelegramGateway, TransferDirection, TransferEvent,
+    TransferScheduler, TransferStatus, TransferTask, VaultSession, VaultStatus,
     DEFAULT_MAX_PART_BYTES,
 };
 use thiserror::Error;
@@ -205,6 +206,80 @@ impl From<FfiSortOrder> for SortOrder {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiVaultStatus {
+    Uninitialized,
+    Locked,
+    Unlocked,
+}
+
+impl From<VaultStatus> for FfiVaultStatus {
+    fn from(value: VaultStatus) -> Self {
+        match value {
+            VaultStatus::Uninitialized => Self::Uninitialized,
+            VaultStatus::Locked => Self::Locked,
+            VaultStatus::Unlocked => Self::Unlocked,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiMediaFilter {
+    All,
+    Video,
+    Photo,
+    Audio,
+}
+
+impl From<FfiMediaFilter> for MediaFilter {
+    fn from(value: FfiMediaFilter) -> Self {
+        match value {
+            FfiMediaFilter::All => Self::All,
+            FfiMediaFilter::Video => Self::Video,
+            FfiMediaFilter::Photo => Self::Photo,
+            FfiMediaFilter::Audio => Self::Audio,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPlaybackPosition {
+    pub file_id: String,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub updated_at: i64,
+}
+
+impl From<PlaybackPosition> for FfiPlaybackPosition {
+    fn from(value: PlaybackPosition) -> Self {
+        Self {
+            file_id: value.file_id,
+            position_ms: value.position_ms,
+            duration_ms: value.duration_ms,
+            updated_at: value.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiContinueWatchingItem {
+    pub file: FfiFileNode,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub updated_at: i64,
+}
+
+impl From<ContinueWatchingEntry> for FfiContinueWatchingItem {
+    fn from(value: ContinueWatchingEntry) -> Self {
+        Self {
+            file: value.file.into(),
+            position_ms: value.position_ms,
+            duration_ms: value.duration_ms,
+            updated_at: value.updated_at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiFolderNode {
     pub id: String,
@@ -240,6 +315,7 @@ pub struct FfiFileNode {
     pub telegram_file_unique_id: Option<String>,
     pub sha256: Option<String>,
     pub is_encrypted: bool,
+    pub encrypted_size_bytes: Option<u64>,
     pub manifest_json: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -258,6 +334,7 @@ impl From<FileNode> for FfiFileNode {
             telegram_file_unique_id: value.telegram_file_unique_id,
             sha256: value.sha256,
             is_encrypted: value.is_encrypted,
+            encrypted_size_bytes: value.encrypted_size_bytes,
             manifest_json: value.manifest_json,
             created_at: value.created_at,
             updated_at: value.updated_at,
@@ -549,6 +626,8 @@ pub struct DriveEngine {
     db: Database,
     session_path: PathBuf,
     temp_dir: PathBuf,
+    vault: Arc<VaultSession>,
+    stream_reader: Arc<MediaStreamReader>,
     // Kept in memory only so proxy credentials are never written to plain-text SQLite.
     proxy_config: Mutex<Option<ProxyConfig>>,
     listener: Arc<Mutex<Option<Box<dyn TransferEventListener>>>>,
@@ -575,11 +654,15 @@ impl DriveEngine {
         let temp_dir = dir.join("tmp_parts");
         let db = Database::open(&db_path)?;
         let _ = db.recover_interrupted_transfers()?;
+        let vault = Arc::new(VaultSession::new(db.clone()));
+        let stream_reader = Arc::new(MediaStreamReader::new());
 
         Ok(Arc::new(Self {
             db,
             session_path,
             temp_dir,
+            vault,
+            stream_reader,
             proxy_config: Mutex::new(None),
             listener: Arc::new(Mutex::new(None)),
             live: RwLock::new(None),
@@ -744,6 +827,69 @@ impl DriveEngine {
     pub fn clear_completed_transfers(&self) -> Result<u64, FfiDriveError> {
         Ok(self.db.clear_completed_transfers()? as u64)
     }
+
+    /// Returns whether the encrypted Vault is uninitialized, locked, or unlocked in memory.
+    pub fn vault_status(&self) -> Result<FfiVaultStatus, FfiDriveError> {
+        Ok(self.vault.status()?.into())
+    }
+
+    /// Immediately zeroes the in-memory Vault key and clears cached `TDV1` headers.
+    pub fn lock_vault(&self) {
+        self.vault.lock();
+        self.stream_reader.clear_header_cache();
+    }
+
+    /// Lists non-encrypted video, photo, or audio entries for the Media timeline.
+    pub fn list_media_files(
+        &self,
+        filter: FfiMediaFilter,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<FfiFileNode>, FfiDriveError> {
+        let items = self
+            .db
+            .list_media_files(filter.into(), limit as usize, offset as usize)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    /// Lists encrypted Vault files (`is_encrypted = true`).
+    pub fn list_vault_files(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<FfiFileNode>, FfiDriveError> {
+        let items = self.db.list_vault_files(limit as usize, offset as usize)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    /// Saves playback progress for resuming media later.
+    pub fn save_playback_position(
+        &self,
+        file_id: String,
+        position_ms: i64,
+        duration_ms: i64,
+    ) -> Result<(), FfiDriveError> {
+        Ok(self
+            .db
+            .save_playback_position(&file_id, position_ms, duration_ms)?)
+    }
+
+    /// Reads the saved playback position for `file_id`, if present.
+    pub fn get_playback_position(
+        &self,
+        file_id: String,
+    ) -> Result<Option<FfiPlaybackPosition>, FfiDriveError> {
+        Ok(self.db.get_playback_position(&file_id)?.map(Into::into))
+    }
+
+    /// Lists unfinished non-encrypted video/audio items for the Continue Watching rail.
+    pub fn list_continue_watching(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<FfiContinueWatchingItem>, FfiDriveError> {
+        let items = self.db.list_continue_watching(limit as usize)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -783,7 +929,8 @@ impl DriveEngine {
                 gateway.clone(),
                 SchedulerConfig::default(),
             )
-            .with_split_settings(DEFAULT_MAX_PART_BYTES, self.temp_dir.clone()),
+            .with_split_settings(DEFAULT_MAX_PART_BYTES, self.temp_dir.clone())
+            .with_vault_session(Arc::clone(&self.vault)),
         );
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -858,8 +1005,10 @@ impl DriveEngine {
         Ok(live.tg.check_password(&password).await?.into())
     }
 
-    /// Signs out remotely, disconnects the MTProto pool, and removes the local session file.
+    /// Signs out remotely, disconnects the MTProto pool, locks the Vault, and removes the session file.
     pub async fn sign_out(&self) -> Result<(), FfiDriveError> {
+        self.vault.lock();
+        self.stream_reader.clear_header_cache();
         let live_opt = self.live.write().await.take();
         if let Some(live) = live_opt {
             let _ = live.shutdown_tx.send(true);
@@ -920,6 +1069,28 @@ impl DriveEngine {
         Ok(report.added_or_updated as u64)
     }
 
+    /// Initializes the zero-knowledge Vault verifier and unlocks the key in memory.
+    pub async fn setup_vault(&self, passphrase: String) -> Result<(), FfiDriveError> {
+        let vault = Arc::clone(&self.vault);
+        tokio::task::spawn_blocking(move || vault.setup(&passphrase))
+            .await
+            .map_err(|e| FfiDriveError::Internal {
+                detail: format!("vault setup task failed: {e}"),
+            })??;
+        Ok(())
+    }
+
+    /// Unlocks the Vault in memory after verifying `passphrase` via Argon2id.
+    pub async fn unlock_vault(&self, passphrase: String) -> Result<(), FfiDriveError> {
+        let vault = Arc::clone(&self.vault);
+        tokio::task::spawn_blocking(move || vault.unlock(&passphrase))
+            .await
+            .map_err(|e| FfiDriveError::Internal {
+                detail: format!("vault unlock task failed: {e}"),
+            })??;
+        Ok(())
+    }
+
     /// Enqueues a local file upload into the persistent transfer queue.
     pub async fn enqueue_upload(
         &self,
@@ -927,9 +1098,9 @@ impl DriveEngine {
         folder_id: Option<String>,
         encrypt_vault: bool,
     ) -> Result<FfiTransferTask, FfiDriveError> {
-        if encrypt_vault {
-            return Err(FfiDriveError::InvalidInput {
-                detail: "Vault encryption requires an unlocked Vault passphrase (Phase 5)".into(),
+        if encrypt_vault && !self.vault.is_unlocked() {
+            return Err(FfiDriveError::Crypto {
+                detail: "Vault is locked — unlock before uploading encrypted files".into(),
             });
         }
         let path = PathBuf::from(local_path.trim());
@@ -956,6 +1127,7 @@ impl DriveEngine {
             retry_count: 0,
             next_retry_at: None,
             last_error: None,
+            encrypt_vault,
             created_at: now,
             updated_at: now,
         };
@@ -985,6 +1157,11 @@ impl DriveEngine {
             .ok_or_else(|| FfiDriveError::NotFound {
                 detail: format!("file not found: {file_id}"),
             })?;
+        if file.is_encrypted && !self.vault.is_unlocked() {
+            return Err(FfiDriveError::Crypto {
+                detail: "Vault is locked — unlock before downloading encrypted files".into(),
+            });
+        }
         let now = current_timestamp_secs();
         let task = TransferTask {
             id: Uuid::new_v4().to_string(),
@@ -1000,6 +1177,7 @@ impl DriveEngine {
             retry_count: 0,
             next_retry_at: None,
             last_error: None,
+            encrypt_vault: false,
             created_at: now,
             updated_at: now,
         };
@@ -1161,6 +1339,53 @@ impl DriveEngine {
             .download_range(chat_id, message_id, offset, u64::from(limit))
             .await?;
         Ok(bytes)
+    }
+
+    /// Unified random-access stream reader for standard, >2 GiB manifest, and encrypted `TDV1` files.
+    pub async fn read_media_stream_range(
+        &self,
+        file_id: String,
+        offset: u64,
+        length: u32,
+    ) -> Result<Vec<u8>, FfiDriveError> {
+        let live_guard = self.live.read().await;
+        let live = require_live(&live_guard)?;
+        let bytes = self
+            .stream_reader
+            .read_range(
+                &self.db,
+                live.gateway.as_ref(),
+                &self.vault,
+                &file_id,
+                offset,
+                u64::from(length),
+            )
+            .await?;
+        Ok(bytes)
+    }
+
+    /// Fetches a lightweight thumbnail or bounded image preview for `file_id`.
+    pub async fn fetch_file_preview(
+        &self,
+        file_id: String,
+        max_bytes: u32,
+    ) -> Result<Option<Vec<u8>>, FfiDriveError> {
+        let file = self
+            .db
+            .get_file(&file_id)?
+            .ok_or_else(|| FfiDriveError::NotFound {
+                detail: format!("file not found: {file_id}"),
+            })?;
+        if file.is_encrypted {
+            return Ok(None);
+        }
+        let live_guard = self.live.read().await;
+        let live = require_live(&live_guard)?;
+        let preview = live
+            .gateway
+            .fetch_preview(file.telegram_chat_id, file.telegram_message_id, max_bytes as usize)
+            .await?;
+        Ok(preview)
     }
 }
 
@@ -1402,6 +1627,7 @@ mod tests {
                 retry_count: 0,
                 next_retry_at: None,
                 last_error: None,
+                encrypt_vault: false,
                 created_at: now,
                 updated_at: now,
             })
@@ -1437,6 +1663,7 @@ mod tests {
                 retry_count: 0,
                 next_retry_at: None,
                 last_error: None,
+                encrypt_vault: false,
                 created_at: now,
                 updated_at: now,
             })

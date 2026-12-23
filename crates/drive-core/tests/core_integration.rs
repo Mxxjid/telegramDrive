@@ -46,6 +46,7 @@ fn make_file(id: &str, folder_id: Option<&str>, name: &str, mime: &str, size: u6
         telegram_file_unique_id: Some(format!("uniq-{id}")),
         sha256: None,
         is_encrypted: false,
+        encrypted_size_bytes: None,
         manifest_json: None,
         created_at: now,
         updated_at: now,
@@ -76,6 +77,7 @@ fn make_transfer(
         retry_count: 0,
         next_retry_at: None,
         last_error: None,
+        encrypt_vault: false,
         created_at: now,
         updated_at: now,
     }
@@ -93,14 +95,14 @@ fn sqlite_wal_mode_and_schema_migrations_are_idempotent() {
     {
         let db = Database::open(&db_path).expect("open file-backed db");
         assert_eq!(db.journal_mode().expect("journal mode").to_lowercase(), "wal");
-        assert_eq!(db.schema_version().expect("schema version"), 1);
+        assert_eq!(db.schema_version().expect("schema version"), 2);
         db.set_setting("proxy_enabled", "false")
             .expect("set setting");
     }
 
     {
         let db = Database::open(&db_path).expect("reopen db");
-        assert_eq!(db.schema_version().expect("schema version"), 1);
+        assert_eq!(db.schema_version().expect("schema version"), 2);
         assert_eq!(
             db.get_setting("proxy_enabled").expect("get setting").as_deref(),
             Some("false")

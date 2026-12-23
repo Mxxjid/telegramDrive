@@ -69,6 +69,17 @@ pub trait TelegramGateway: Send + Sync {
         limit: u64,
     ) -> Result<Vec<u8>, DriveError>;
 
+    /// Fetches a lightweight preview/thumbnail image up to `max_bytes`, when available.
+    async fn fetch_preview(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, DriveError> {
+        let _ = (chat_id, message_id, max_bytes);
+        Ok(None)
+    }
+
     /// Lists remote files available in `source`, optionally paging older than `offset_message_id`.
     async fn list_remote_files(
         &self,

@@ -12,8 +12,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::DriveError;
 use crate::models::{
-    current_timestamp_secs, FileNode, FileSortField, FolderNode, SortOrder, StorageSource,
-    TransferDirection, TransferStatus, TransferTask,
+    current_timestamp_secs, ContinueWatchingEntry, FileNode, FileSortField, FolderNode,
+    MediaFilter, PlaybackPosition, SortOrder, StorageSource, TransferDirection, TransferStatus,
+    TransferTask,
 };
 
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -23,11 +24,13 @@ const FOLDER_COLUMNS: &str =
 
 const FILE_COLUMNS: &str =
     "id, folder_id, name, mime_type, size_bytes, telegram_chat_id, telegram_message_id, \
-     telegram_file_unique_id, sha256, is_encrypted, manifest_json, created_at, updated_at";
+     telegram_file_unique_id, sha256, is_encrypted, encrypted_size_bytes, manifest_json, \
+     created_at, updated_at";
 
 const TRANSFER_COLUMNS: &str =
     "id, direction, status, local_path, target_folder_id, file_id, file_name, total_bytes, \
-     transferred_bytes, priority, retry_count, next_retry_at, last_error, created_at, updated_at";
+     transferred_bytes, priority, retry_count, next_retry_at, last_error, encrypt_vault, \
+     created_at, updated_at";
 
 /// Thread-safe handle to the local SQLite database.
 ///
@@ -236,14 +239,18 @@ impl Database {
             return Err(DriveError::InvalidInput("file name must not be empty".into()));
         }
         let size_i64 = u64_to_i64(file.size_bytes, "size_bytes")?;
+        let enc_size_i64 = match file.encrypted_size_bytes {
+            Some(v) => Some(u64_to_i64(v, "encrypted_size_bytes")?),
+            None => None,
+        };
 
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO files (
                 id, folder_id, name, mime_type, size_bytes,
                 telegram_chat_id, telegram_message_id, telegram_file_unique_id,
-                sha256, is_encrypted, manifest_json, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                sha256, is_encrypted, encrypted_size_bytes, manifest_json, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(id) DO UPDATE SET
                 folder_id = excluded.folder_id,
                 name = excluded.name,
@@ -254,6 +261,7 @@ impl Database {
                 telegram_file_unique_id = excluded.telegram_file_unique_id,
                 sha256 = excluded.sha256,
                 is_encrypted = excluded.is_encrypted,
+                encrypted_size_bytes = excluded.encrypted_size_bytes,
                 manifest_json = excluded.manifest_json,
                 updated_at = excluded.updated_at",
             params![
@@ -267,6 +275,7 @@ impl Database {
                 file.telegram_file_unique_id,
                 file.sha256,
                 i64::from(file.is_encrypted),
+                enc_size_i64,
                 file.manifest_json,
                 file.created_at,
                 file.updated_at,
@@ -375,7 +384,8 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT f.id, f.folder_id, f.name, f.mime_type, f.size_bytes,
                     f.telegram_chat_id, f.telegram_message_id, f.telegram_file_unique_id,
-                    f.sha256, f.is_encrypted, f.manifest_json, f.created_at, f.updated_at
+                    f.sha256, f.is_encrypted, f.encrypted_size_bytes, f.manifest_json,
+                    f.created_at, f.updated_at
              FROM files_fts
              INNER JOIN files f ON f.rowid = files_fts.rowid
              WHERE files_fts MATCH ?1
@@ -383,6 +393,151 @@ impl Database {
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![fts_query, limit_i64], row_to_file)?;
+        collect_rows(rows)
+    }
+
+    /// Lists non-encrypted video, photo, or audio files for the Media timeline.
+    pub fn list_media_files(
+        &self,
+        filter: MediaFilter,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<FileNode>, DriveError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = usize_to_i64(limit, "limit")?;
+        let offset_i64 = usize_to_i64(offset, "offset")?;
+        let mime_clause = match filter {
+            MediaFilter::All => {
+                "(mime_type LIKE 'video/%' OR mime_type LIKE 'image/%' OR mime_type LIKE 'audio/%')"
+            }
+            MediaFilter::Video => "mime_type LIKE 'video/%'",
+            MediaFilter::Photo => "mime_type LIKE 'image/%'",
+            MediaFilter::Audio => "mime_type LIKE 'audio/%'",
+        };
+
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {FILE_COLUMNS} FROM files
+             WHERE is_encrypted = 0 AND {mime_clause}
+             ORDER BY updated_at DESC, id ASC
+             LIMIT ?1 OFFSET ?2"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit_i64, offset_i64], row_to_file)?;
+        collect_rows(rows)
+    }
+
+    /// Lists encrypted Vault files (`is_encrypted = 1`) ordered newest first.
+    pub fn list_vault_files(&self, limit: usize, offset: usize) -> Result<Vec<FileNode>, DriveError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = usize_to_i64(limit, "limit")?;
+        let offset_i64 = usize_to_i64(offset, "offset")?;
+
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {FILE_COLUMNS} FROM files
+             WHERE is_encrypted = 1
+             ORDER BY updated_at DESC, id ASC
+             LIMIT ?1 OFFSET ?2"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit_i64, offset_i64], row_to_file)?;
+        collect_rows(rows)
+    }
+
+    // -------------------------------------------------------------------------
+    // Playback positions (Continue Watching)
+    // -------------------------------------------------------------------------
+
+    /// Inserts or updates the saved playback position for a media file.
+    pub fn save_playback_position(
+        &self,
+        file_id: &str,
+        position_ms: i64,
+        duration_ms: i64,
+    ) -> Result<(), DriveError> {
+        if file_id.trim().is_empty() {
+            return Err(DriveError::InvalidInput("file_id must not be empty".into()));
+        }
+        let safe_pos = position_ms.max(0);
+        let safe_dur = duration_ms.max(0);
+        let now = current_timestamp_secs();
+
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO playback_positions (file_id, position_ms, duration_ms, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(file_id) DO UPDATE SET
+                position_ms = excluded.position_ms,
+                duration_ms = excluded.duration_ms,
+                updated_at = excluded.updated_at",
+            params![file_id, safe_pos, safe_dur, now],
+        )?;
+        Ok(())
+    }
+
+    /// Reads the saved playback position for `file_id`, if any.
+    pub fn get_playback_position(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<PlaybackPosition>, DriveError> {
+        let conn = self.lock_conn()?;
+        let pos = conn
+            .query_row(
+                "SELECT file_id, position_ms, duration_ms, updated_at
+                 FROM playback_positions
+                 WHERE file_id = ?1",
+                params![file_id],
+                |row| {
+                    Ok(PlaybackPosition {
+                        file_id: row.get(0)?,
+                        position_ms: row.get(1)?,
+                        duration_ms: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(pos)
+    }
+
+    /// Lists unfinished non-encrypted videos and audio tracks ordered by most recently watched.
+    pub fn list_continue_watching(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ContinueWatchingEntry>, DriveError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = usize_to_i64(limit, "limit")?;
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.folder_id, f.name, f.mime_type, f.size_bytes,
+                    f.telegram_chat_id, f.telegram_message_id, f.telegram_file_unique_id,
+                    f.sha256, f.is_encrypted, f.encrypted_size_bytes, f.manifest_json,
+                    f.created_at, f.updated_at,
+                    p.position_ms, p.duration_ms, p.updated_at
+             FROM playback_positions p
+             INNER JOIN files f ON f.id = p.file_id
+             WHERE f.is_encrypted = 0
+               AND (f.mime_type LIKE 'video/%' OR f.mime_type LIKE 'audio/%')
+               AND p.position_ms > 0
+               AND (p.duration_ms = 0 OR p.position_ms * 100 < p.duration_ms * 95)
+             ORDER BY p.updated_at DESC, f.id ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit_i64], |row| {
+            Ok(ContinueWatchingEntry {
+                file: row_to_file(row)?,
+                position_ms: row.get(14)?,
+                duration_ms: row.get(15)?,
+                updated_at: row.get(16)?,
+            })
+        })?;
         collect_rows(rows)
     }
 
@@ -408,8 +563,8 @@ impl Database {
             "INSERT INTO transfer_queue (
                 id, direction, status, local_path, target_folder_id, file_id, file_name,
                 total_bytes, transferred_bytes, priority, retry_count, next_retry_at,
-                last_error, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                last_error, encrypt_vault, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 task.id,
                 task.direction.as_str(),
@@ -424,6 +579,7 @@ impl Database {
                 i64::from(task.retry_count),
                 task.next_retry_at,
                 task.last_error,
+                i64::from(task.encrypt_vault),
                 task.created_at,
                 task.updated_at,
             ],
@@ -771,6 +927,11 @@ fn row_to_folder(row: &Row<'_>) -> rusqlite::Result<FolderNode> {
 fn row_to_file(row: &Row<'_>) -> rusqlite::Result<FileNode> {
     let size_raw: i64 = row.get(4)?;
     let is_encrypted_raw: i64 = row.get(9)?;
+    let enc_size_raw: Option<i64> = row.get(10)?;
+    let encrypted_size_bytes = match enc_size_raw {
+        Some(v) => Some(i64_to_u64(10, v)?),
+        None => None,
+    };
 
     Ok(FileNode {
         id: row.get(0)?,
@@ -783,9 +944,10 @@ fn row_to_file(row: &Row<'_>) -> rusqlite::Result<FileNode> {
         telegram_file_unique_id: row.get(7)?,
         sha256: row.get(8)?,
         is_encrypted: is_encrypted_raw != 0,
-        manifest_json: row.get(10)?,
-        created_at: row.get(11)?,
-        updated_at: row.get(12)?,
+        encrypted_size_bytes,
+        manifest_json: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
     })
 }
 
@@ -795,6 +957,7 @@ fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferTask> {
     let total_raw: i64 = row.get(7)?;
     let transferred_raw: i64 = row.get(8)?;
     let retry_raw: i64 = row.get(10)?;
+    let encrypt_vault_raw: i64 = row.get(13)?;
 
     let direction = TransferDirection::from_db_str(&direction_raw)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, Type::Text, Box::new(e)))?;
@@ -824,8 +987,9 @@ fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferTask> {
         retry_count,
         next_retry_at: row.get(11)?,
         last_error: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
+        encrypt_vault: encrypt_vault_raw != 0,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
     })
 }
 

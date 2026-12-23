@@ -120,6 +120,7 @@ impl ChunkSplitter {
                 retry_count: 0,
                 next_retry_at: None,
                 last_error: None,
+                encrypt_vault: false,
                 created_at: now,
                 updated_at: now,
             };

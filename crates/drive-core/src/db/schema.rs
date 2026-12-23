@@ -5,7 +5,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::error::DriveError;
 use crate::models::current_timestamp_secs;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 1;
+pub const LATEST_SCHEMA_VERSION: i64 = 2;
 
 const MIGRATIONS_TABLE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -115,6 +115,27 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 "#;
 
+const V2_SCHEMA_SQL: &str = r#"
+ALTER TABLE files ADD COLUMN encrypted_size_bytes INTEGER
+    CHECK (encrypted_size_bytes IS NULL OR encrypted_size_bytes >= 0);
+
+ALTER TABLE transfer_queue ADD COLUMN encrypt_vault INTEGER NOT NULL DEFAULT 0
+    CHECK (encrypt_vault IN (0, 1));
+
+CREATE TABLE IF NOT EXISTS playback_positions (
+    file_id     TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+    duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+    updated_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_playback_positions_updated_at
+    ON playback_positions(updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_files_is_encrypted
+    ON files(is_encrypted, updated_at DESC);
+"#;
+
 /// Applies pending schema migrations inside an immediate transaction.
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DriveError> {
     conn.execute_batch(MIGRATIONS_TABLE_SQL)?;
@@ -130,6 +151,14 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), DriveError> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![1_i64, current_timestamp_secs()],
+        )?;
+    }
+
+    if current_version < 2 {
+        tx.execute_batch(V2_SCHEMA_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            rusqlite::params![2_i64, current_timestamp_secs()],
         )?;
     }
 

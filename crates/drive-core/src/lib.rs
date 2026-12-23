@@ -11,16 +11,19 @@ pub mod telegram;
 pub mod transfer;
 
 pub use config::{AppCredentials, ClientConfig};
+pub use crypto::session::{zeroize_key, VaultSession, VaultStatus, ZeroizingKey, MIN_VAULT_PASSPHRASE_LEN};
 pub use crypto::vault::{
-    decrypt_chunk, decrypt_stream, derive_key, encrypt_stream, generate_salt, VaultHeader,
-    DEFAULT_CHUNK_SIZE, HEADER_SIZE, TAG_SIZE, TDV1_MAGIC, TDV1_VERSION,
+    decrypt_chunk, decrypt_stream, derive_key, encrypt_stream, encrypted_file_size, generate_salt,
+    read_header_from_slice, VaultHeader, DEFAULT_CHUNK_SIZE, HEADER_SIZE, TAG_SIZE, TDV1_MAGIC,
+    TDV1_VERSION,
 };
 pub use db::Database;
 pub use error::DriveError;
 pub use gateway::{ProgressCallback, RemoteFileEntry, TelegramGateway, UploadedFile};
 pub use models::{
-    current_timestamp_secs, ChunkManifest, ChunkPart, FileNode, FileSortField, FolderNode,
-    ProxyConfig, SortOrder, StorageSource, TransferDirection, TransferStatus, TransferTask,
+    current_timestamp_secs, ChunkManifest, ChunkPart, ContinueWatchingEntry, FileNode,
+    FileSortField, FolderNode, MediaFilter, PlaybackPosition, ProxyConfig, SortOrder,
+    StorageSource, TransferDirection, TransferStatus, TransferTask,
 };
 pub use sync::{decode_virtual_path_caption, encode_virtual_path_caption, SyncEngine, SyncReport};
 pub use telegram::{
@@ -30,6 +33,7 @@ pub use telegram::{
 };
 pub use transfer::scheduler::{SchedulerConfig, TransferEvent, TransferScheduler};
 pub use transfer::splitter::{ChunkSplitter, DEFAULT_MAX_PART_BYTES, STREAM_BUFFER_SIZE};
+pub use transfer::stream::{read_manifest_range, MediaStreamReader};
 
 #[cfg(test)]
 mod tests {

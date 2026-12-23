@@ -92,6 +92,34 @@ pub fn generate_salt() -> [u8; 16] {
     salt
 }
 
+/// Computes the exact ciphertext byte length produced by [`encrypt_stream`] for `plaintext_size`.
+pub fn encrypted_file_size(plaintext_size: u64, chunk_size: u32) -> Result<u64, DriveError> {
+    validate_chunk_size(chunk_size)?;
+    let num_chunks = if plaintext_size == 0 {
+        1_u64
+    } else {
+        plaintext_size.div_ceil(u64::from(chunk_size))
+    };
+    let tags = num_chunks
+        .checked_mul(TAG_SIZE as u64)
+        .ok_or_else(|| DriveError::Crypto("encrypted size overflow".into()))?;
+    (HEADER_SIZE as u64)
+        .checked_add(plaintext_size)
+        .and_then(|v| v.checked_add(tags))
+        .ok_or_else(|| DriveError::Crypto("encrypted size overflow".into()))
+}
+
+/// Parses a `TDV1` header from an arbitrary byte slice containing at least [`HEADER_SIZE`] bytes.
+pub fn read_header_from_slice(bytes: &[u8]) -> Result<VaultHeader, DriveError> {
+    if bytes.len() < HEADER_SIZE {
+        return Err(DriveError::Crypto("truncated vault header".into()));
+    }
+    let arr: &[u8; HEADER_SIZE] = bytes[..HEADER_SIZE]
+        .try_into()
+        .map_err(|_| DriveError::Crypto("truncated vault header".into()))?;
+    VaultHeader::from_bytes(arr)
+}
+
 /// Derives a 256-bit key from `passphrase` and `salt` using mobile-tuned Argon2id.
 pub fn derive_key(passphrase: &str, salt: &[u8; 16]) -> Result<[u8; 32], DriveError> {
     let params = Params::new(

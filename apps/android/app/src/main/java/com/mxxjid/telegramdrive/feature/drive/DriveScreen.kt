@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sort
@@ -179,6 +180,7 @@ fun DriveBrowserScreen(
     onCreateFolder: (String) -> Unit,
     onCreateChannel: (String) -> Unit,
     onUploadUris: (List<Uri>) -> Unit,
+    onOpenMedia: (DriveFileItem) -> Unit,
     onSelectFile: (DriveFileItem?) -> Unit,
     onDownloadFile: (DriveFileItem) -> Unit,
     onRequestDeleteFile: (DriveFileItem?) -> Unit,
@@ -541,7 +543,7 @@ fun DriveBrowserScreen(
                             items(visibleFiles, key = { "file-${it.id}" }) { file ->
                                 FileCardGrid(
                                     file = file,
-                                    onClick = { onSelectFile(file) },
+                                    onClick = { onOpenMedia(file) },
                                     onLongPress = {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onSelectFile(file)
@@ -567,7 +569,8 @@ fun DriveBrowserScreen(
                             items(visibleFiles, key = { "file-${it.id}" }) { file ->
                                 FileRowList(
                                     file = file,
-                                    onClick = { onSelectFile(file) },
+                                    onClick = { onOpenMedia(file) },
+                                    onMoreClick = { onSelectFile(file) },
                                     onLongPress = {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onSelectFile(file)
@@ -632,6 +635,10 @@ fun DriveBrowserScreen(
             file = file,
             folderPath = DriveUiHelpers.formatBreadcrumbPath(state.breadcrumbs),
             onDismiss = { onSelectFile(null) },
+            onOpen = {
+                onSelectFile(null)
+                onOpenMedia(file)
+            },
             onDownload = { onDownloadFile(file) },
             onDelete = { onRequestDeleteFile(file) },
         )
@@ -809,6 +816,7 @@ private fun FolderRowList(folder: DriveFolderItem, onClick: () -> Unit) {
 private fun FileRowList(
     file: DriveFileItem,
     onClick: () -> Unit,
+    onMoreClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val visual = DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted)
@@ -846,7 +854,7 @@ private fun FileRowList(
                 color = TextMuted,
             )
         }
-        IconButton(onClick = onClick) {
+        IconButton(onClick = onMoreClick) {
             Icon(Icons.Rounded.MoreVert, contentDescription = "File actions", tint = TextSecondary)
         }
     }
@@ -890,11 +898,13 @@ private fun FileDetailsSheet(
     file: DriveFileItem,
     folderPath: String,
     onDismiss: () -> Unit,
+    onOpen: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val visual = DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted)
+    val canStreamOrPreview = visual.badge in setOf("VIDEO", "AUDIO", "IMAGE", "PDF")
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -929,6 +939,18 @@ private fun FileDetailsSheet(
                 color = EmeraldSuccess,
             )
             Spacer(modifier = Modifier.height(6.dp))
+            if (canStreamOrPreview) {
+                Button(
+                    onClick = onOpen,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = ObsidianBase),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (visual.badge == "VIDEO" || visual.badge == "AUDIO") "Stream Now" else "Preview Now")
+                }
+            }
             Button(
                 onClick = onDownload,
                 modifier = Modifier.fillMaxWidth().height(48.dp),

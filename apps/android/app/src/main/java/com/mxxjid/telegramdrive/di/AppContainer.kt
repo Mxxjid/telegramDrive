@@ -1,8 +1,10 @@
 package com.mxxjid.telegramdrive.di
 
 import android.content.Context
+import coil3.ImageLoader
 import com.mxxjid.telegramdrive.core.security.SecurePreferences
 import com.mxxjid.telegramdrive.core.transfer.TransferCoordinator
+import com.mxxjid.telegramdrive.feature.media.TelegramPreviewFetcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,6 +24,13 @@ class AppContainer(context: Context) {
 
     val transferCoordinator: TransferCoordinator by lazy {
         TransferCoordinator(
+            context = appContext,
+            engineProvider = ::getEngine,
+        )
+    }
+
+    val imageLoader: ImageLoader by lazy {
+        TelegramPreviewFetcher.buildImageLoader(
             context = appContext,
             engineProvider = ::getEngine,
         )

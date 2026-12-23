@@ -150,6 +150,7 @@ impl SyncEngine {
                 telegram_file_unique_id: entry.telegram_file_unique_id,
                 sha256: existing.as_ref().and_then(|f| f.sha256.clone()),
                 is_encrypted: existing.as_ref().is_some_and(|f| f.is_encrypted),
+                encrypted_size_bytes: existing.as_ref().and_then(|f| f.encrypted_size_bytes),
                 manifest_json: existing.as_ref().and_then(|f| f.manifest_json.clone()),
                 created_at: existing.as_ref().map(|f| f.created_at).unwrap_or(entry.created_at),
                 updated_at: now,

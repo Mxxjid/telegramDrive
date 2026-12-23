@@ -12,6 +12,10 @@ use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::crypto::session::VaultSession;
+use crate::crypto::vault::{
+    decrypt_stream, encrypt_stream, encrypted_file_size, generate_salt, DEFAULT_CHUNK_SIZE,
+};
 use crate::db::Database;
 use crate::error::DriveError;
 use crate::gateway::{ProgressCallback, TelegramGateway};
@@ -77,6 +81,7 @@ pub struct TransferScheduler {
     config: SchedulerConfig,
     max_part_bytes: u64,
     temp_dir: PathBuf,
+    vault: Option<Arc<VaultSession>>,
     upload_semaphore: Arc<Semaphore>,
     download_semaphore: Arc<Semaphore>,
     events: broadcast::Sender<TransferEvent>,
@@ -102,6 +107,7 @@ impl TransferScheduler {
             },
             max_part_bytes: DEFAULT_MAX_PART_BYTES,
             temp_dir: std::env::temp_dir().join("telegram-drive-parts"),
+            vault: None,
             upload_semaphore: Arc::new(Semaphore::new(upload_limit)),
             download_semaphore: Arc::new(Semaphore::new(download_limit)),
             events,
@@ -113,6 +119,12 @@ impl TransferScheduler {
     pub fn with_split_settings(mut self, max_part_bytes: u64, temp_dir: PathBuf) -> Self {
         self.max_part_bytes = max_part_bytes.max(1);
         self.temp_dir = temp_dir;
+        self
+    }
+
+    /// Attaches an in-memory [`VaultSession`] enabling streaming `TDV1` Vault uploads/downloads.
+    pub fn with_vault_session(mut self, vault: Arc<VaultSession>) -> Self {
+        self.vault = Some(vault);
         self
     }
 
@@ -344,11 +356,22 @@ impl TransferScheduler {
             let config = self.config;
             let max_part_bytes = self.max_part_bytes;
             let temp_dir = self.temp_dir.clone();
+            let vault = self.vault.clone();
             let events = self.events.clone();
             let notify = Arc::clone(&self.notify);
 
             let handle = tokio::spawn(async move {
-                execute_transfer(db, gateway, config, max_part_bytes, temp_dir, events, task).await;
+                execute_transfer(
+                    db,
+                    gateway,
+                    config,
+                    max_part_bytes,
+                    temp_dir,
+                    vault,
+                    events,
+                    task,
+                )
+                .await;
                 drop(permit);
                 notify.notify_one();
             });
@@ -375,31 +398,35 @@ impl TransferScheduler {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_transfer(
     db: Database,
     gateway: Arc<dyn TelegramGateway>,
     config: SchedulerConfig,
     max_part_bytes: u64,
     temp_dir: PathBuf,
+    vault: Option<Arc<VaultSession>>,
     events: broadcast::Sender<TransferEvent>,
     task: TransferTask,
 ) {
     match task.direction {
         TransferDirection::Upload => {
-            execute_upload(db, gateway, config, max_part_bytes, temp_dir, events, task).await
+            execute_upload(db, gateway, config, max_part_bytes, temp_dir, vault, events, task).await
         }
         TransferDirection::Download => {
-            execute_download(db, gateway, config, events, task).await
+            execute_download(db, gateway, config, temp_dir, vault, events, task).await
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_upload(
     db: Database,
     gateway: Arc<dyn TelegramGateway>,
     config: SchedulerConfig,
     max_part_bytes: u64,
     temp_dir: PathBuf,
+    vault: Option<Arc<VaultSession>>,
     events: broadcast::Sender<TransferEvent>,
     task: TransferTask,
 ) {
@@ -442,38 +469,118 @@ async fn execute_upload(
         },
     };
 
+    // If uploading to the encrypted Vault, stream-encrypt in 1 MiB TDV1 blocks into a temp file.
+    let mut temp_encrypted_path: Option<PathBuf> = None;
+    let plaintext_size = std::fs::metadata(&task.local_path)
+        .ok()
+        .map(|m| m.len())
+        .unwrap_or(task.total_bytes);
+
+    let (upload_path, upload_name, encrypted_size_bytes) = if task.encrypt_vault {
+        let Some(ref vault_session) = vault else {
+            handle_task_error(
+                &db,
+                &events,
+                &task,
+                0,
+                DriveError::Crypto("vault session is not configured".into()),
+                config.max_flood_wait_retries,
+            );
+            return;
+        };
+        let key = match vault_session.key_copy() {
+            Ok(k) => k,
+            Err(err) => {
+                handle_task_error(&db, &events, &task, 0, err, config.max_flood_wait_retries);
+                return;
+            }
+        };
+        if let Err(err) = tokio::fs::create_dir_all(&temp_dir).await {
+            handle_task_error(
+                &db,
+                &events,
+                &task,
+                0,
+                DriveError::from(err),
+                config.max_flood_wait_retries,
+            );
+            return;
+        }
+        let enc_path = temp_dir.join(format!("td-vault-enc-{}.tmp", Uuid::new_v4()));
+        let src_path = PathBuf::from(&task.local_path);
+        let enc_path_clone = enc_path.clone();
+
+        let enc_result = tokio::task::spawn_blocking(move || -> Result<u64, DriveError> {
+            let mut reader = std::fs::File::open(&src_path)?;
+            let mut writer = std::fs::File::create(&enc_path_clone)?;
+            let salt = generate_salt();
+            encrypt_stream(&mut reader, &mut writer, key.as_bytes(), salt, DEFAULT_CHUNK_SIZE)?;
+            let len = std::fs::metadata(&enc_path_clone)?.len();
+            Ok(len)
+        })
+        .await;
+
+        match enc_result {
+            Ok(Ok(enc_len)) => {
+                temp_encrypted_path = Some(enc_path.clone());
+                let safe_remote_name = format!("{}.tdv1", task.file_name);
+                (enc_path.to_string_lossy().to_string(), safe_remote_name, Some(enc_len))
+            }
+            Ok(Err(err)) => {
+                let _ = tokio::fs::remove_file(&enc_path).await;
+                handle_task_error(&db, &events, &task, 0, err, config.max_flood_wait_retries);
+                return;
+            }
+            Err(join_err) => {
+                let _ = tokio::fs::remove_file(&enc_path).await;
+                handle_task_error(
+                    &db,
+                    &events,
+                    &task,
+                    0,
+                    DriveError::Internal(format!("vault encryption task failed: {join_err}")),
+                    config.max_flood_wait_retries,
+                );
+                return;
+            }
+        }
+    } else {
+        (task.local_path.clone(), task.file_name.clone(), None)
+    };
+
     let db_cb = db.clone();
     let events_cb = events.clone();
     let task_id_cb = task.id.clone();
     let total_bytes = task.total_bytes;
 
     let on_progress: ProgressCallback = Arc::new(move |bytes| {
+        let clamped = if total_bytes > 0 { bytes.min(total_bytes) } else { bytes };
         let now = current_timestamp_secs();
-        let _ = db_cb.update_transfer_progress(&task_id_cb, bytes, now);
+        let _ = db_cb.update_transfer_progress(&task_id_cb, clamped, now);
         let _ = events_cb.send(TransferEvent::Progress {
             task_id: task_id_cb.clone(),
             direction: TransferDirection::Upload,
-            transferred_bytes: bytes,
+            transferred_bytes: clamped,
             total_bytes,
         });
     });
 
-    // Transparently switch to ChunkSplitter when the local file exceeds max_part_bytes.
-    let local_size = if !task.local_path.trim().is_empty() {
-        std::fs::metadata(&task.local_path).ok().map(|m| m.len())
+    // Transparently switch to ChunkSplitter when the uploaded payload exceeds max_part_bytes.
+    let payload_size = if !upload_path.trim().is_empty() {
+        std::fs::metadata(&upload_path).ok().map(|m| m.len())
     } else {
         None
     };
 
-    if local_size.is_some_and(|s| s > max_part_bytes) {
+    let result: Result<(), DriveError> = if payload_size.is_some_and(|s| s > max_part_bytes) {
         let chat_id = match source {
             StorageSource::SavedMessages => 0,
             StorageSource::PrivateChannel { chat_id }
             | StorageSource::SupergroupTopic { chat_id, .. } => chat_id,
         };
         match ChunkSplitter::split_and_upload(
-            Path::new(&task.local_path),
-            &task.file_name,
+            Path::new(&upload_path),
+            &upload_name,
             max_part_bytes,
             gateway.as_ref(),
             &source,
@@ -486,85 +593,124 @@ async fn execute_upload(
                 let first_msg_id = manifest.parts.first().map(|p| p.message_id).unwrap_or(0);
                 let manifest_json = serde_json::to_string(&manifest).ok();
                 let now = current_timestamp_secs();
+                let stored_plain_size = if task.encrypt_vault {
+                    plaintext_size
+                } else {
+                    manifest.original_size
+                };
                 let _ = db.upsert_file(&FileNode {
                     id: task.file_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
                     folder_id: task.target_folder_id.clone(),
                     name: task.file_name.clone(),
                     mime_type: guess_mime_type(&task.file_name),
-                    size_bytes: manifest.original_size,
+                    size_bytes: stored_plain_size,
                     telegram_chat_id: chat_id,
                     telegram_message_id: first_msg_id,
                     telegram_file_unique_id: None,
-                    sha256: Some(manifest.original_sha256),
-                    is_encrypted: false,
+                    sha256: if task.encrypt_vault {
+                        None
+                    } else {
+                        Some(manifest.original_sha256)
+                    },
+                    is_encrypted: task.encrypt_vault,
+                    encrypted_size_bytes: encrypted_size_bytes.or_else(|| {
+                        if task.encrypt_vault {
+                            Some(manifest.original_size)
+                        } else {
+                            None
+                        }
+                    }),
                     manifest_json,
                     created_at: now,
                     updated_at: now,
                 });
-                mark_completed(&db, &events, &task, manifest.original_size);
+                mark_completed(&db, &events, &task, stored_plain_size);
+                Ok(())
             }
-            Err(err) => {
-                let latest_bytes = db
-                    .get_transfer(&task.id)
-                    .ok()
-                    .flatten()
-                    .map(|t| t.transferred_bytes)
-                    .unwrap_or(task.transferred_bytes);
-                handle_task_error(
-                    &db,
-                    &events,
-                    &task,
-                    latest_bytes,
-                    err,
-                    config.max_flood_wait_retries,
-                );
-            }
+            Err(err) => Err(err),
         }
-        return;
+    } else {
+        let upload_task = if task.encrypt_vault {
+            TransferTask {
+                local_path: upload_path.clone(),
+                file_name: upload_name.clone(),
+                total_bytes: payload_size.unwrap_or(task.total_bytes),
+                ..task.clone()
+            }
+        } else {
+            task.clone()
+        };
+        let caption_opt = if task.encrypt_vault {
+            None
+        } else {
+            virtual_caption.as_deref()
+        };
+
+        match gateway
+            .upload_file_with_caption(&upload_task, &source, caption_opt, on_progress)
+            .await
+        {
+            Ok(uploaded) => {
+                let final_bytes = if task.encrypt_vault {
+                    plaintext_size
+                } else {
+                    uploaded.size_bytes.max(task.total_bytes)
+                };
+                if !task.local_path.trim().is_empty() {
+                    let now = current_timestamp_secs();
+                    let _ = db.upsert_file(&FileNode {
+                        id: task.file_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
+                        folder_id: task.target_folder_id.clone(),
+                        name: task.file_name.clone(),
+                        mime_type: guess_mime_type(&task.file_name),
+                        size_bytes: if task.encrypt_vault {
+                            plaintext_size
+                        } else {
+                            uploaded.size_bytes
+                        },
+                        telegram_chat_id: uploaded.telegram_chat_id,
+                        telegram_message_id: uploaded.telegram_message_id,
+                        telegram_file_unique_id: uploaded.telegram_file_unique_id,
+                        sha256: None,
+                        is_encrypted: task.encrypt_vault,
+                        encrypted_size_bytes: encrypted_size_bytes.or_else(|| {
+                            if task.encrypt_vault {
+                                Some(uploaded.size_bytes)
+                            } else {
+                                None
+                            }
+                        }),
+                        manifest_json: None,
+                        created_at: now,
+                        updated_at: now,
+                    });
+                }
+                mark_completed(&db, &events, &task, final_bytes);
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    };
+
+    if let Some(tmp_path) = temp_encrypted_path {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
     }
 
-    match gateway
-        .upload_file_with_caption(&task, &source, virtual_caption.as_deref(), on_progress)
-        .await
-    {
-        Ok(uploaded) => {
-            let final_bytes = uploaded.size_bytes.max(task.total_bytes);
-            if !task.local_path.trim().is_empty() {
-                let now = current_timestamp_secs();
-                let _ = db.upsert_file(&FileNode {
-                    id: task.file_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    folder_id: task.target_folder_id.clone(),
-                    name: task.file_name.clone(),
-                    mime_type: guess_mime_type(&task.file_name),
-                    size_bytes: uploaded.size_bytes,
-                    telegram_chat_id: uploaded.telegram_chat_id,
-                    telegram_message_id: uploaded.telegram_message_id,
-                    telegram_file_unique_id: uploaded.telegram_file_unique_id,
-                    sha256: None,
-                    is_encrypted: false,
-                    manifest_json: None,
-                    created_at: now,
-                    updated_at: now,
-                });
-            }
-            mark_completed(&db, &events, &task, final_bytes);
-        }
-        Err(err) => {
-            let latest_bytes = db
-                .get_transfer(&task.id)
-                .ok()
-                .flatten()
-                .map(|t| t.transferred_bytes)
-                .unwrap_or(task.transferred_bytes);
-            handle_task_error(
-                &db,
-                &events,
-                &task,
-                latest_bytes,
-                err,
-                config.max_flood_wait_retries,
-            );
-        }
+    if let Err(err) = result {
+        let latest_bytes = db
+            .get_transfer(&task.id)
+            .ok()
+            .flatten()
+            .map(|t| t.transferred_bytes)
+            .unwrap_or(task.transferred_bytes);
+        handle_task_error(
+            &db,
+            &events,
+            &task,
+            latest_bytes,
+            err,
+            config.max_flood_wait_retries,
+        );
     }
 }
 
@@ -572,6 +718,8 @@ async fn execute_download(
     db: Database,
     gateway: Arc<dyn TelegramGateway>,
     config: SchedulerConfig,
+    temp_dir: PathBuf,
+    vault: Option<Arc<VaultSession>>,
     events: broadcast::Sender<TransferEvent>,
     task: TransferTask,
 ) {
@@ -625,91 +773,166 @@ async fn execute_download(
         return;
     }
 
+    // Encrypted Vault files require an unlocked in-memory key before downloading ciphertext.
+    let decrypt_key = if file.is_encrypted {
+        let Some(ref vault_session) = vault else {
+            handle_task_error(
+                &db,
+                &events,
+                &task,
+                0,
+                DriveError::Crypto("vault session is not configured".into()),
+                config.max_flood_wait_retries,
+            );
+            return;
+        };
+        match vault_session.key_copy() {
+            Ok(k) => Some(k),
+            Err(err) => {
+                handle_task_error(&db, &events, &task, 0, err, config.max_flood_wait_retries);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut temp_cipher_path: Option<PathBuf> = None;
+    let download_target = if file.is_encrypted {
+        if let Err(err) = tokio::fs::create_dir_all(&temp_dir).await {
+            handle_task_error(
+                &db,
+                &events,
+                &task,
+                0,
+                DriveError::from(err),
+                config.max_flood_wait_retries,
+            );
+            return;
+        }
+        let enc_tmp = temp_dir.join(format!("td-vault-dec-{}.tmp", Uuid::new_v4()));
+        temp_cipher_path = Some(enc_tmp.clone());
+        enc_tmp
+    } else {
+        PathBuf::from(&task.local_path)
+    };
+
     // Transparently reassemble multi-part (>2 GiB) files from ChunkManifest.
     if let Some(ref manifest_json) = file.manifest_json {
         let manifest: ChunkManifest = match serde_json::from_str(manifest_json) {
             Ok(m) => m,
             Err(err) => {
-                handle_task_error(
+                finalize_download(
                     &db,
                     &events,
                     &task,
-                    task.transferred_bytes,
-                    DriveError::InvalidInput(format!("invalid chunk manifest: {err}")),
+                    &file,
                     config.max_flood_wait_retries,
-                );
+                    temp_cipher_path,
+                    decrypt_key,
+                    Err(DriveError::InvalidInput(format!(
+                        "invalid chunk manifest: {err}"
+                    ))),
+                )
+                .await;
                 return;
             }
         };
         let db_cb = db.clone();
         let events_cb = events.clone();
         let task_id_cb = task.id.clone();
-        let total_bytes = manifest.original_size;
+        let report_total = task.total_bytes.max(file.size_bytes);
         let on_progress: ProgressCallback = Arc::new(move |bytes| {
+            let clamped = if report_total > 0 {
+                bytes.min(report_total)
+            } else {
+                bytes
+            };
             let now = current_timestamp_secs();
-            let _ = db_cb.update_transfer_progress(&task_id_cb, bytes, now);
+            let _ = db_cb.update_transfer_progress(&task_id_cb, clamped, now);
             let _ = events_cb.send(TransferEvent::Progress {
                 task_id: task_id_cb.clone(),
                 direction: TransferDirection::Download,
-                transferred_bytes: bytes,
-                total_bytes,
+                transferred_bytes: clamped,
+                total_bytes: report_total,
             });
         });
 
-        match ChunkSplitter::download_and_reassemble(
+        let res = ChunkSplitter::download_and_reassemble(
             &manifest,
             file.telegram_chat_id,
-            Path::new(&task.local_path),
+            &download_target,
             config.download_chunk_size,
             gateway.as_ref(),
             Some(on_progress),
         )
-        .await
-        {
-            Ok(()) => mark_completed(&db, &events, &task, manifest.original_size),
-            Err(err) => handle_task_error(
-                &db,
-                &events,
-                &task,
-                task.transferred_bytes,
-                err,
-                config.max_flood_wait_retries,
-            ),
-        }
+        .await;
+        finalize_download(
+            &db,
+            &events,
+            &task,
+            &file,
+            config.max_flood_wait_retries,
+            temp_cipher_path,
+            decrypt_key,
+            res,
+        )
+        .await;
         return;
     }
 
-    let total_bytes = if task.total_bytes > 0 {
+    let total_bytes = if file.is_encrypted {
+        file.encrypted_size_bytes.unwrap_or_else(|| {
+            encrypted_file_size(file.size_bytes, DEFAULT_CHUNK_SIZE).unwrap_or(file.size_bytes)
+        })
+    } else if task.total_bytes > 0 {
         task.total_bytes
     } else {
         file.size_bytes
     };
-    let mut offset = task.transferred_bytes;
+    let report_total = if file.is_encrypted {
+        task.total_bytes.max(file.size_bytes)
+    } else {
+        total_bytes
+    };
+    let mut offset = if file.is_encrypted {
+        0
+    } else {
+        task.transferred_bytes
+    };
 
     if offset > total_bytes {
-        handle_task_error(
+        finalize_download(
             &db,
             &events,
             &task,
-            offset,
-            DriveError::InvalidInput("transferred_bytes exceeds total_bytes".into()),
+            &file,
             config.max_flood_wait_retries,
-        );
+            temp_cipher_path,
+            decrypt_key,
+            Err(DriveError::InvalidInput(
+                "transferred_bytes exceeds total_bytes".into(),
+            )),
+        )
+        .await;
         return;
     }
 
-    let path = Path::new(&task.local_path);
+    let path = &download_target;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             if let Err(err) = tokio::fs::create_dir_all(parent).await {
-                handle_task_error(
+                finalize_download(
                     &db,
                     &events,
                     &task,
-                    offset,
-                    DriveError::from(err),
+                    &file,
                     config.max_flood_wait_retries,
-                );
+                    temp_cipher_path,
+                    decrypt_key,
+                    Err(DriveError::from(err)),
+                )
+                .await;
                 return;
             }
         }
@@ -724,28 +947,34 @@ async fn execute_download(
     {
         Ok(f) => f,
         Err(err) => {
-            handle_task_error(
+            finalize_download(
                 &db,
                 &events,
                 &task,
-                offset,
-                DriveError::from(err),
+                &file,
                 config.max_flood_wait_retries,
-            );
+                temp_cipher_path,
+                decrypt_key,
+                Err(DriveError::from(err)),
+            )
+            .await;
             return;
         }
     };
 
     if offset > 0 {
         if let Err(err) = out.seek(SeekFrom::Start(offset)).await {
-            handle_task_error(
+            finalize_download(
                 &db,
                 &events,
                 &task,
-                offset,
-                DriveError::from(err),
+                &file,
                 config.max_flood_wait_retries,
-            );
+                temp_cipher_path,
+                decrypt_key,
+                Err(DriveError::from(err)),
+            )
+            .await;
             return;
         }
     }
@@ -756,7 +985,14 @@ async fn execute_download(
         if let Ok(Some(latest)) = db.get_transfer(&task.id) {
             if matches!(latest.status, TransferStatus::Paused | TransferStatus::Cancelled) {
                 let _ = out.flush().await;
-                let _ = db.update_transfer_progress(&task.id, offset, current_timestamp_secs());
+                if let Some(ref enc_tmp) = temp_cipher_path {
+                    let _ = tokio::fs::remove_file(enc_tmp).await;
+                }
+                let _ = db.update_transfer_progress(
+                    &task.id,
+                    offset.min(report_total),
+                    current_timestamp_secs(),
+                );
                 return;
             }
         }
@@ -771,81 +1007,197 @@ async fn execute_download(
             Ok(data) => data,
             Err(err) => {
                 let _ = out.flush().await;
-                handle_task_error(
+                finalize_download(
                     &db,
                     &events,
                     &task,
-                    offset,
-                    err,
+                    &file,
                     config.max_flood_wait_retries,
-                );
+                    temp_cipher_path,
+                    decrypt_key,
+                    Err(err),
+                )
+                .await;
                 return;
             }
         };
 
         if chunk.is_empty() {
             let _ = out.flush().await;
-            handle_task_error(
+            finalize_download(
                 &db,
                 &events,
                 &task,
-                offset,
-                DriveError::Network("unexpected EOF while downloading chunk".into()),
+                &file,
                 config.max_flood_wait_retries,
-            );
+                temp_cipher_path,
+                decrypt_key,
+                Err(DriveError::Network(
+                    "unexpected EOF while downloading chunk".into(),
+                )),
+            )
+            .await;
             return;
         }
 
         let chunk_len = chunk.len() as u64;
         if chunk_len > remaining {
             let _ = out.flush().await;
-            handle_task_error(
+            finalize_download(
                 &db,
                 &events,
                 &task,
-                offset,
-                DriveError::Network("gateway returned more bytes than requested".into()),
+                &file,
                 config.max_flood_wait_retries,
-            );
+                temp_cipher_path,
+                decrypt_key,
+                Err(DriveError::Network(
+                    "gateway returned more bytes than requested".into(),
+                )),
+            )
+            .await;
             return;
         }
 
         if let Err(err) = out.write_all(&chunk).await {
-            handle_task_error(
+            finalize_download(
                 &db,
                 &events,
                 &task,
-                offset,
-                DriveError::from(err),
+                &file,
                 config.max_flood_wait_retries,
-            );
+                temp_cipher_path,
+                decrypt_key,
+                Err(DriveError::from(err)),
+            )
+            .await;
             return;
         }
 
         offset = offset.saturating_add(chunk_len);
+        let reported = offset.min(report_total);
         let now = current_timestamp_secs();
-        let _ = db.update_transfer_progress(&task.id, offset, now);
+        let _ = db.update_transfer_progress(&task.id, reported, now);
         let _ = events.send(TransferEvent::Progress {
             task_id: task.id.clone(),
             direction: TransferDirection::Download,
-            transferred_bytes: offset,
-            total_bytes,
+            transferred_bytes: reported,
+            total_bytes: report_total,
         });
     }
 
     if let Err(err) = out.flush().await {
-        handle_task_error(
+        finalize_download(
             &db,
             &events,
             &task,
-            offset,
-            DriveError::from(err),
+            &file,
             config.max_flood_wait_retries,
+            temp_cipher_path,
+            decrypt_key,
+            Err(DriveError::from(err)),
+        )
+        .await;
+        return;
+    }
+    drop(out);
+
+    finalize_download(
+        &db,
+        &events,
+        &task,
+        &file,
+        config.max_flood_wait_retries,
+        temp_cipher_path,
+        decrypt_key,
+        Ok(()),
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finalize_download(
+    db: &Database,
+    events: &broadcast::Sender<TransferEvent>,
+    task: &TransferTask,
+    file: &FileNode,
+    max_flood_wait_retries: u32,
+    temp_cipher_path: Option<PathBuf>,
+    decrypt_key: Option<crate::crypto::session::ZeroizingKey>,
+    result: Result<(), DriveError>,
+) {
+    if let Err(err) = result {
+        if let Some(ref enc_tmp) = temp_cipher_path {
+            let _ = tokio::fs::remove_file(enc_tmp).await;
+        }
+        handle_task_error(
+            db,
+            events,
+            task,
+            task.transferred_bytes,
+            err,
+            max_flood_wait_retries,
         );
         return;
     }
 
-    mark_completed(&db, &events, &task, total_bytes);
+    if let (Some(enc_src), Some(key)) = (temp_cipher_path, decrypt_key) {
+        let final_dest = PathBuf::from(&task.local_path);
+        if let Some(parent) = final_dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(err) = tokio::fs::create_dir_all(parent).await {
+                    let _ = tokio::fs::remove_file(&enc_src).await;
+                    handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
+                    return;
+                }
+            }
+        }
+        let mut dec_part_os = final_dest.as_os_str().to_os_string();
+        dec_part_os.push(".dec.part");
+        let dec_part = PathBuf::from(dec_part_os);
+        let dec_part_clone = dec_part.clone();
+        let enc_src_clone = enc_src.clone();
+
+        let dec_res = tokio::task::spawn_blocking(move || -> Result<(), DriveError> {
+            let mut reader = std::fs::File::open(&enc_src_clone)?;
+            let mut writer = std::fs::File::create(&dec_part_clone)?;
+            decrypt_stream(&mut reader, &mut writer, key.as_bytes())?;
+            Ok(())
+        })
+        .await;
+
+        let _ = tokio::fs::remove_file(&enc_src).await;
+        match dec_res {
+            Ok(Ok(())) => {
+                if let Err(err) = tokio::fs::rename(&dec_part, &final_dest).await {
+                    let _ = tokio::fs::remove_file(&dec_part).await;
+                    handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
+                    return;
+                }
+                mark_completed(db, events, task, file.size_bytes);
+            }
+            Ok(Err(err)) => {
+                let _ = tokio::fs::remove_file(&dec_part).await;
+                handle_task_error(db, events, task, 0, err, max_flood_wait_retries);
+            }
+            Err(join_err) => {
+                let _ = tokio::fs::remove_file(&dec_part).await;
+                handle_task_error(
+                    db,
+                    events,
+                    task,
+                    0,
+                    DriveError::Internal(format!("vault decryption task failed: {join_err}")),
+                    max_flood_wait_retries,
+                );
+            }
+        }
+    } else {
+        if let Some(enc_tmp) = temp_cipher_path {
+            let _ = tokio::fs::remove_file(&enc_tmp).await;
+        }
+        mark_completed(db, events, task, file.size_bytes.max(task.total_bytes));
+    }
 }
 
 fn mark_completed(
