@@ -1141,62 +1141,65 @@ async fn finalize_download(
         return;
     }
 
-    if let (Some(enc_src), Some(key)) = (temp_cipher_path, decrypt_key) {
-        let final_dest = PathBuf::from(&task.local_path);
-        if let Some(parent) = final_dest.parent() {
-            if !parent.as_os_str().is_empty() {
-                if let Err(err) = tokio::fs::create_dir_all(parent).await {
-                    let _ = tokio::fs::remove_file(&enc_src).await;
-                    handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
-                    return;
+    match (temp_cipher_path, decrypt_key) {
+        (Some(enc_src), Some(key)) => {
+            let final_dest = PathBuf::from(&task.local_path);
+            if let Some(parent) = final_dest.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(err) = tokio::fs::create_dir_all(parent).await {
+                        let _ = tokio::fs::remove_file(&enc_src).await;
+                        handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
+                        return;
+                    }
                 }
             }
-        }
-        let mut dec_part_os = final_dest.as_os_str().to_os_string();
-        dec_part_os.push(".dec.part");
-        let dec_part = PathBuf::from(dec_part_os);
-        let dec_part_clone = dec_part.clone();
-        let enc_src_clone = enc_src.clone();
+            let mut dec_part_os = final_dest.as_os_str().to_os_string();
+            dec_part_os.push(".dec.part");
+            let dec_part = PathBuf::from(dec_part_os);
+            let dec_part_clone = dec_part.clone();
+            let enc_src_clone = enc_src.clone();
 
-        let dec_res = tokio::task::spawn_blocking(move || -> Result<(), DriveError> {
-            let mut reader = std::fs::File::open(&enc_src_clone)?;
-            let mut writer = std::fs::File::create(&dec_part_clone)?;
-            decrypt_stream(&mut reader, &mut writer, key.as_bytes())?;
-            Ok(())
-        })
-        .await;
+            let dec_res = tokio::task::spawn_blocking(move || -> Result<(), DriveError> {
+                let mut reader = std::fs::File::open(&enc_src_clone)?;
+                let mut writer = std::fs::File::create(&dec_part_clone)?;
+                decrypt_stream(&mut reader, &mut writer, key.as_bytes())?;
+                Ok(())
+            })
+            .await;
 
-        let _ = tokio::fs::remove_file(&enc_src).await;
-        match dec_res {
-            Ok(Ok(())) => {
-                if let Err(err) = tokio::fs::rename(&dec_part, &final_dest).await {
+            let _ = tokio::fs::remove_file(&enc_src).await;
+            match dec_res {
+                Ok(Ok(())) => {
+                    if let Err(err) = tokio::fs::rename(&dec_part, &final_dest).await {
+                        let _ = tokio::fs::remove_file(&dec_part).await;
+                        handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
+                        return;
+                    }
+                    mark_completed(db, events, task, file.size_bytes);
+                }
+                Ok(Err(err)) => {
                     let _ = tokio::fs::remove_file(&dec_part).await;
-                    handle_task_error(db, events, task, 0, DriveError::from(err), max_flood_wait_retries);
-                    return;
+                    handle_task_error(db, events, task, 0, err, max_flood_wait_retries);
                 }
-                mark_completed(db, events, task, file.size_bytes);
-            }
-            Ok(Err(err)) => {
-                let _ = tokio::fs::remove_file(&dec_part).await;
-                handle_task_error(db, events, task, 0, err, max_flood_wait_retries);
-            }
-            Err(join_err) => {
-                let _ = tokio::fs::remove_file(&dec_part).await;
-                handle_task_error(
-                    db,
-                    events,
-                    task,
-                    0,
-                    DriveError::Internal(format!("vault decryption task failed: {join_err}")),
-                    max_flood_wait_retries,
-                );
+                Err(join_err) => {
+                    let _ = tokio::fs::remove_file(&dec_part).await;
+                    handle_task_error(
+                        db,
+                        events,
+                        task,
+                        0,
+                        DriveError::Internal(format!("vault decryption task failed: {join_err}")),
+                        max_flood_wait_retries,
+                    );
+                }
             }
         }
-    } else {
-        if let Some(enc_tmp) = temp_cipher_path {
-            let _ = tokio::fs::remove_file(&enc_tmp).await;
+        (leftover, _) => {
+            if let Some(enc_tmp) = leftover {
+                let _ = tokio::fs::remove_file(&enc_tmp).await;
+            }
+            mark_completed(db, events, task, file.size_bytes.max(task.total_bytes));
         }
-        mark_completed(db, events, task, file.size_bytes.max(task.total_bytes));
     }
 }
 
