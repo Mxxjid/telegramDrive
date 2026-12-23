@@ -482,6 +482,7 @@ impl ProgressThrottler {
             }
             TransferEvent::Progress {
                 task_id,
+                direction: _,
                 transferred_bytes,
                 total_bytes,
             } => {
