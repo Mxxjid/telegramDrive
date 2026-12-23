@@ -1,0 +1,26 @@
+# Rust
+target/
+
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Telegram sessions & local databases
+*.session
+*.db
+*.db-wal
+*.db-shm
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDEs
+.idea/
+.vscode/
