@@ -582,6 +582,35 @@ impl Database {
         Ok(ts)
     }
 
+    /// Deletes all completed transfer records from the persistent queue.
+    pub fn clear_completed_transfers(&self) -> Result<usize, DriveError> {
+        let conn = self.lock_conn()?;
+        let changed = conn.execute(
+            "DELETE FROM transfer_queue WHERE status = 'completed'",
+            [],
+        )?;
+        Ok(changed)
+    }
+
+    /// Deletes a single transfer record by ID.
+    pub fn delete_transfer(&self, id: &str) -> Result<bool, DriveError> {
+        let conn = self.lock_conn()?;
+        let changed = conn.execute("DELETE FROM transfer_queue WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    /// Lists all files inside a folder with configurable sort field and order.
+    pub fn list_files_sorted(
+        &self,
+        folder_id: Option<&str>,
+        sort_by: FileSortField,
+        sort_order: SortOrder,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<FileNode>, DriveError> {
+        self.list_files_in_folder(folder_id, sort_by, sort_order, limit, offset)
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------

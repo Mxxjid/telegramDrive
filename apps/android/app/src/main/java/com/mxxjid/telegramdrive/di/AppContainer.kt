@@ -1,19 +1,31 @@
 package com.mxxjid.telegramdrive.di
 
 import android.content.Context
+import com.mxxjid.telegramdrive.core.security.SecurePreferences
+import com.mxxjid.telegramdrive.core.transfer.TransferCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.drive_ffi.DriveEngine
+import uniffi.drive_ffi.FfiProxyConfig
 
 /**
- * Manual dependency container owning the lazily opened Rust [DriveEngine].
- * All native initialization is strictly confined to [Dispatchers.IO].
+ * Manual dependency container owning the lazily opened Rust [DriveEngine],
+ * Android Keystore-backed [SecurePreferences], and [TransferCoordinator].
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val initMutex = Mutex()
+
+    val securePrefs: SecurePreferences by lazy { SecurePreferences(appContext) }
+
+    val transferCoordinator: TransferCoordinator by lazy {
+        TransferCoordinator(
+            context = appContext,
+            engineProvider = ::getEngine,
+        )
+    }
 
     @Volatile
     private var cachedEngine: DriveEngine? = null
@@ -24,10 +36,24 @@ class AppContainer(context: Context) {
             cachedEngine?.let { return@withLock Result.success(it) }
             runCatching {
                 withContext(Dispatchers.IO) {
-                    DriveEngine.open(appContext.filesDir.absolutePath)
+                    val engine = DriveEngine.open(appContext.filesDir.absolutePath)
+                    // Hydrate Keystore-encrypted proxy config into in-memory Rust state.
+                    val savedProxy = securePrefs.loadProxy()
+                    if (savedProxy != null && savedProxy.enabled) {
+                        engine.setProxyConfig(
+                            FfiProxyConfig(
+                                host = savedProxy.host,
+                                port = savedProxy.port.toUShort(),
+                                username = savedProxy.username,
+                                password = savedProxy.password,
+                            ),
+                        )
+                    }
+                    engine
                 }
             }.onSuccess { engine ->
                 cachedEngine = engine
+                transferCoordinator.bind(engine)
             }
         }
     }

@@ -444,6 +444,20 @@ impl TelegramGateway for GrammersGateway {
             .await
     }
 
+    async fn upload_file_with_caption(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        GrammersGateway::upload_file_with_caption(self, task, source, caption, on_progress).await
+    }
+
+    fn cancel_transfer(&self, task_id: &str) {
+        GrammersGateway::cancel_transfer(self, task_id);
+    }
+
     async fn download_range(
         &self,
         chat_id: i64,

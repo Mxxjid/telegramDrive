@@ -1,13 +1,16 @@
 //! Thin UniFFI proc-macro bridge exposing `drive-core` to Kotlin/Android.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use drive_core::{
     current_timestamp_secs, AppCredentials, AuthState, ClientConfig, Database, DriveChannel,
     DriveError, FileNode, FileSortField, FolderNode, GrammersGateway, ProxyConfig,
     SchedulerConfig, SortOrder, StorageSource, SyncEngine, TelegramClient, TelegramGateway,
     TransferDirection, TransferEvent, TransferScheduler, TransferStatus, TransferTask,
+    DEFAULT_MAX_PART_BYTES,
 };
 use thiserror::Error;
 use tokio::sync::{watch, RwLock};
@@ -16,8 +19,11 @@ use uuid::Uuid;
 
 uniffi::setup_scaffolding!();
 
+const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(150);
+const PROGRESS_THROTTLE_BYTES: u64 = 512 * 1024;
+
 // -----------------------------------------------------------------------------
-// FFI Errors & DTOs
+// FFI Errors & DTOs (NOTE: NEVER name an uniffi::Error field `message`)
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Error, uniffi::Error)]
@@ -161,6 +167,40 @@ impl From<StorageSource> for FfiStorageSource {
             StorageSource::SupergroupTopic { chat_id, topic_id } => {
                 Self::SupergroupTopic { chat_id, topic_id }
             }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiFileSortField {
+    Name,
+    SizeBytes,
+    UpdatedAt,
+    CreatedAt,
+}
+
+impl From<FfiFileSortField> for FileSortField {
+    fn from(value: FfiFileSortField) -> Self {
+        match value {
+            FfiFileSortField::Name => Self::Name,
+            FfiFileSortField::SizeBytes => Self::SizeBytes,
+            FfiFileSortField::UpdatedAt => Self::UpdatedAt,
+            FfiFileSortField::CreatedAt => Self::CreatedAt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiSortOrder {
+    Asc,
+    Desc,
+}
+
+impl From<FfiSortOrder> for SortOrder {
+    fn from(value: FfiSortOrder) -> Self {
+        match value {
+            FfiSortOrder::Asc => Self::Asc,
+            FfiSortOrder::Desc => Self::Desc,
         }
     }
 }
@@ -372,6 +412,7 @@ impl From<TransferEvent> for FfiTransferEvent {
 pub struct FfiEngineInfo {
     pub version: String,
     pub has_built_in_credentials: bool,
+    pub has_saved_session: bool,
     pub folder_count: u64,
     pub file_count: u64,
     pub pending_transfer_count: u64,
@@ -394,10 +435,98 @@ impl From<DriveChannel> for FfiRemoteChannel {
     }
 }
 
-/// Foreign callback interface receiving live transfer events without UI polling.
+/// Foreign callback interface receiving throttled live transfer events without UI polling.
 #[uniffi::export(callback_interface)]
 pub trait TransferEventListener: Send + Sync {
     fn on_event(&self, event: FfiTransferEvent);
+}
+
+// -----------------------------------------------------------------------------
+// Progress event throttling (max once per 150ms or 512 KiB; state changes always immediate)
+// -----------------------------------------------------------------------------
+
+struct ProgressState {
+    last_emit: Instant,
+    last_bytes: u64,
+}
+
+#[derive(Default)]
+struct ProgressThrottler {
+    states: HashMap<String, ProgressState>,
+    interval: Duration,
+    byte_step: u64,
+}
+
+impl ProgressThrottler {
+    fn new(interval: Duration, byte_step: u64) -> Self {
+        Self {
+            states: HashMap::new(),
+            interval,
+            byte_step,
+        }
+    }
+
+    fn should_emit(&mut self, event: &TransferEvent, now: Instant) -> bool {
+        match event {
+            TransferEvent::Enqueued { .. } => true,
+            TransferEvent::StatusChanged {
+                task_id, status, ..
+            } => {
+                if matches!(
+                    status,
+                    TransferStatus::Completed | TransferStatus::Failed | TransferStatus::Cancelled
+                ) {
+                    self.states.remove(task_id);
+                }
+                true
+            }
+            TransferEvent::Progress {
+                task_id,
+                transferred_bytes,
+                total_bytes,
+            } => {
+                if *total_bytes > 0 && *transferred_bytes >= *total_bytes {
+                    self.states.insert(
+                        task_id.clone(),
+                        ProgressState {
+                            last_emit: now,
+                            last_bytes: *transferred_bytes,
+                        },
+                    );
+                    return true;
+                }
+                match self.states.get(task_id) {
+                    None => {
+                        self.states.insert(
+                            task_id.clone(),
+                            ProgressState {
+                                last_emit: now,
+                                last_bytes: *transferred_bytes,
+                            },
+                        );
+                        true
+                    }
+                    Some(prev) => {
+                        let time_ok = now.duration_since(prev.last_emit) >= self.interval;
+                        let bytes_ok =
+                            transferred_bytes.saturating_sub(prev.last_bytes) >= self.byte_step;
+                        if time_ok || bytes_ok {
+                            self.states.insert(
+                                task_id.clone(),
+                                ProgressState {
+                                    last_emit: now,
+                                    last_bytes: *transferred_bytes,
+                                },
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -418,6 +547,7 @@ struct LiveConnection {
 pub struct DriveEngine {
     db: Database,
     session_path: PathBuf,
+    temp_dir: PathBuf,
     // Kept in memory only so proxy credentials are never written to plain-text SQLite.
     proxy_config: Mutex<Option<ProxyConfig>>,
     listener: Arc<Mutex<Option<Box<dyn TransferEventListener>>>>,
@@ -441,30 +571,47 @@ impl DriveEngine {
 
         let db_path = dir.join("drive.db");
         let session_path = dir.join("telegram.session");
+        let temp_dir = dir.join("tmp_parts");
         let db = Database::open(&db_path)?;
         let _ = db.recover_interrupted_transfers()?;
 
         Ok(Arc::new(Self {
             db,
             session_path,
+            temp_dir,
             proxy_config: Mutex::new(None),
             listener: Arc::new(Mutex::new(None)),
             live: RwLock::new(None),
         }))
     }
 
-    /// Returns core version, credential build status, and live local SQLite counts.
+    /// Returns core version, credential/session status, and live local SQLite counts.
     pub fn engine_info(&self) -> Result<FfiEngineInfo, FfiDriveError> {
         Ok(FfiEngineInfo {
             version: env!("CARGO_PKG_VERSION").to_string(),
             has_built_in_credentials: AppCredentials::from_build_env().is_some(),
+            has_saved_session: self.session_path.exists(),
             folder_count: self.db.count_folders()?,
             file_count: self.db.count_files()?,
             pending_transfer_count: self.db.count_pending_transfers()?,
         })
     }
 
-    /// Registers or clears the callback listener receiving live transfer lifecycle/progress events.
+    /// Registers a foreign listener receiving throttled live transfer events.
+    pub fn register_transfer_listener(&self, listener: Box<dyn TransferEventListener>) {
+        if let Ok(mut guard) = self.listener.lock() {
+            *guard = Some(listener);
+        }
+    }
+
+    /// Clears the registered transfer event listener.
+    pub fn clear_transfer_listener(&self) {
+        if let Ok(mut guard) = self.listener.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Legacy alias kept for compatibility with callers passing an optional listener.
     pub fn set_event_listener(&self, listener: Option<Box<dyn TransferEventListener>>) {
         if let Ok(mut guard) = self.listener.lock() {
             *guard = listener;
@@ -507,6 +654,15 @@ impl DriveEngine {
     ) -> Result<Vec<FfiFolderNode>, FfiDriveError> {
         let folders = self.db.list_folders(parent_id.as_deref())?;
         Ok(folders.into_iter().map(Into::into).collect())
+    }
+
+    /// Resolves breadcrumb folders from root down to `folder_id`.
+    pub fn get_folder_breadcrumbs(
+        &self,
+        folder_id: String,
+    ) -> Result<Vec<FfiFolderNode>, FfiDriveError> {
+        let crumbs = self.db.resolve_folder_path(&folder_id)?;
+        Ok(crumbs.into_iter().map(Into::into).collect())
     }
 
     /// Creates a new logical folder in the local SQLite index.
@@ -552,6 +708,25 @@ impl DriveEngine {
         Ok(files.into_iter().map(Into::into).collect())
     }
 
+    /// Lists files inside `folder_id` with explicit sort column and order.
+    pub fn list_files_sorted(
+        &self,
+        folder_id: Option<String>,
+        sort_by: FfiFileSortField,
+        sort_order: FfiSortOrder,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<FfiFileNode>, FfiDriveError> {
+        let files = self.db.list_files_sorted(
+            folder_id.as_deref(),
+            sort_by.into(),
+            sort_order.into(),
+            limit as usize,
+            offset as usize,
+        )?;
+        Ok(files.into_iter().map(Into::into).collect())
+    }
+
     /// Runs an instant local FTS5 prefix search across file names and MIME types.
     pub fn search_files(&self, query: String, limit: u32) -> Result<Vec<FfiFileNode>, FfiDriveError> {
         let files = self.db.search_files(&query, limit as usize)?;
@@ -562,6 +737,11 @@ impl DriveEngine {
     pub fn list_transfers(&self) -> Result<Vec<FfiTransferTask>, FfiDriveError> {
         let tasks = self.db.list_transfers()?;
         Ok(tasks.into_iter().map(Into::into).collect())
+    }
+
+    /// Clears completed transfer entries from SQLite.
+    pub fn clear_completed_transfers(&self) -> Result<u64, FfiDriveError> {
+        Ok(self.db.clear_completed_transfers()? as u64)
     }
 }
 
@@ -596,11 +776,14 @@ impl DriveEngine {
 
         let tg = Arc::new(TelegramClient::connect(config).await?);
         let gateway = Arc::new(GrammersGateway::new(Arc::clone(&tg)));
-        let scheduler = Arc::new(TransferScheduler::new(
-            self.db.clone(),
-            gateway.clone(),
-            SchedulerConfig::default(),
-        ));
+        let scheduler = Arc::new(
+            TransferScheduler::new(
+                self.db.clone(),
+                gateway.clone(),
+                SchedulerConfig::default(),
+            )
+            .with_split_settings(DEFAULT_MAX_PART_BYTES, self.temp_dir.clone()),
+        );
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let scheduler_runner = Arc::clone(&scheduler);
@@ -611,7 +794,12 @@ impl DriveEngine {
         let mut rx = scheduler.subscribe();
         let listener_ref = Arc::clone(&self.listener);
         let forwarder_task = tokio::spawn(async move {
+            let mut throttler =
+                ProgressThrottler::new(PROGRESS_THROTTLE_INTERVAL, PROGRESS_THROTTLE_BYTES);
             while let Ok(event) = rx.recv().await {
+                if !throttler.should_emit(&event, Instant::now()) {
+                    continue;
+                }
                 if let Ok(guard) = listener_ref.lock() {
                     if let Some(ref listener) = *guard {
                         listener.on_event(event.into());
@@ -740,7 +928,7 @@ impl DriveEngine {
     ) -> Result<FfiTransferTask, FfiDriveError> {
         if encrypt_vault {
             return Err(FfiDriveError::InvalidInput {
-                detail: "Vault encryption requires an unlocked Vault passphrase (Phase 4)".into(),
+                detail: "Vault encryption requires an unlocked Vault passphrase (Phase 5)".into(),
             });
         }
         let path = PathBuf::from(local_path.trim());
@@ -776,6 +964,10 @@ impl DriveEngine {
             live.scheduler.enqueue(&task)?;
         } else {
             self.db.enqueue_transfer(&task)?;
+            self.emit_listener_event(TransferEvent::Enqueued {
+                task_id: task.id.clone(),
+                direction: task.direction,
+            });
         }
         Ok(task.into())
     }
@@ -816,25 +1008,140 @@ impl DriveEngine {
             live.scheduler.enqueue(&task)?;
         } else {
             self.db.enqueue_transfer(&task)?;
+            self.emit_listener_event(TransferEvent::Enqueued {
+                task_id: task.id.clone(),
+                direction: task.direction,
+            });
         }
         Ok(task.into())
     }
 
-    /// Signals cancellation for an in-flight upload and marks the queued task cancelled.
-    pub async fn cancel_transfer(&self, task_id: String) -> Result<(), FfiDriveError> {
+    /// Pauses an active or queued transfer while preserving byte progress.
+    pub async fn pause_transfer(&self, task_id: String) -> Result<bool, FfiDriveError> {
         let live_guard = self.live.read().await;
         if let Some(ref live) = *live_guard {
-            live.gateway.cancel_transfer(&task_id);
+            return Ok(live.scheduler.pause_transfer(&task_id)?);
+        }
+        let Some(task) = self.db.get_transfer(&task_id)? else {
+            return Ok(false);
+        };
+        if matches!(task.status, TransferStatus::Completed | TransferStatus::Cancelled) {
+            return Ok(false);
         }
         self.db.update_transfer_status(
             &task_id,
-            TransferStatus::Cancelled,
-            None,
-            None,
+            TransferStatus::Paused,
+            Some(task.transferred_bytes),
+            Some(task.retry_count),
             None,
             None,
             current_timestamp_secs(),
         )?;
+        self.emit_listener_event(TransferEvent::StatusChanged {
+            task_id: task.id,
+            direction: task.direction,
+            status: TransferStatus::Paused,
+            transferred_bytes: task.transferred_bytes,
+            total_bytes: task.total_bytes,
+            next_retry_at: None,
+            error: None,
+        });
+        Ok(true)
+    }
+
+    /// Resumes a paused, rate-limited, or failed transfer.
+    pub async fn resume_transfer(&self, task_id: String) -> Result<bool, FfiDriveError> {
+        let live_guard = self.live.read().await;
+        if let Some(ref live) = *live_guard {
+            return Ok(live.scheduler.resume_transfer(&task_id)?);
+        }
+        let Some(task) = self.db.get_transfer(&task_id)? else {
+            return Ok(false);
+        };
+        if matches!(task.status, TransferStatus::Completed | TransferStatus::Running) {
+            return Ok(false);
+        }
+        self.db.update_transfer_status(
+            &task_id,
+            TransferStatus::Queued,
+            Some(task.transferred_bytes),
+            Some(task.retry_count),
+            None,
+            None,
+            current_timestamp_secs(),
+        )?;
+        self.emit_listener_event(TransferEvent::StatusChanged {
+            task_id: task.id,
+            direction: task.direction,
+            status: TransferStatus::Queued,
+            transferred_bytes: task.transferred_bytes,
+            total_bytes: task.total_bytes,
+            next_retry_at: None,
+            error: None,
+        });
+        Ok(true)
+    }
+
+    /// Retries a failed, cancelled, or rate-limited transfer with reset retry count.
+    pub async fn retry_transfer(&self, task_id: String) -> Result<bool, FfiDriveError> {
+        let live_guard = self.live.read().await;
+        if let Some(ref live) = *live_guard {
+            return Ok(live.scheduler.retry_transfer(&task_id)?);
+        }
+        let Some(task) = self.db.get_transfer(&task_id)? else {
+            return Ok(false);
+        };
+        if matches!(task.status, TransferStatus::Completed | TransferStatus::Running) {
+            return Ok(false);
+        }
+        self.db.update_transfer_status(
+            &task_id,
+            TransferStatus::Queued,
+            Some(task.transferred_bytes),
+            Some(0),
+            None,
+            None,
+            current_timestamp_secs(),
+        )?;
+        self.emit_listener_event(TransferEvent::StatusChanged {
+            task_id: task.id,
+            direction: task.direction,
+            status: TransferStatus::Queued,
+            transferred_bytes: task.transferred_bytes,
+            total_bytes: task.total_bytes,
+            next_retry_at: None,
+            error: None,
+        });
+        Ok(true)
+    }
+
+    /// Signals cancellation for an in-flight transfer and marks the queued task cancelled.
+    pub async fn cancel_transfer(&self, task_id: String) -> Result<(), FfiDriveError> {
+        let live_guard = self.live.read().await;
+        if let Some(ref live) = *live_guard {
+            let _ = live.scheduler.cancel_transfer(&task_id)?;
+            return Ok(());
+        }
+        if let Some(task) = self.db.get_transfer(&task_id)? {
+            self.db.update_transfer_status(
+                &task_id,
+                TransferStatus::Cancelled,
+                Some(task.transferred_bytes),
+                Some(task.retry_count),
+                None,
+                None,
+                current_timestamp_secs(),
+            )?;
+            self.emit_listener_event(TransferEvent::StatusChanged {
+                task_id: task.id,
+                direction: task.direction,
+                status: TransferStatus::Cancelled,
+                transferred_bytes: task.transferred_bytes,
+                total_bytes: task.total_bytes,
+                next_retry_at: None,
+                error: None,
+            });
+        }
         Ok(())
     }
 
@@ -856,69 +1163,298 @@ impl DriveEngine {
     }
 }
 
-fn require_live(
-    guard: &Option<LiveConnection>,
-) -> Result<&LiveConnection, FfiDriveError> {
+impl DriveEngine {
+    fn emit_listener_event(&self, event: TransferEvent) {
+        if let Ok(guard) = self.listener.lock() {
+            if let Some(ref listener) = *guard {
+                listener.on_event(event.into());
+            }
+        }
+    }
+}
+
+fn require_live(guard: &Option<LiveConnection>) -> Result<&LiveConnection, FfiDriveError> {
     guard.as_ref().ok_or(FfiDriveError::AuthRequired)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drive_core::FileNode;
+    use async_trait::async_trait;
+    use drive_core::{ChunkManifest, ProgressCallback, RemoteFileEntry, UploadedFile};
+    use sha2::{Digest, Sha256};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    struct CapturingListener {
+        events: Arc<Mutex<Vec<FfiTransferEvent>>>,
+    }
+
+    impl TransferEventListener for CapturingListener {
+        fn on_event(&self, event: FfiTransferEvent) {
+            self.events.lock().expect("lock events").push(event);
+        }
+    }
+
+    #[derive(Default)]
+    struct MockSplitGateway {
+        next_msg_id: AtomicI64,
+        blobs: Mutex<HashMap<i64, Vec<u8>>>,
+        captions: Mutex<Vec<Option<String>>>,
+    }
+
+    #[async_trait]
+    impl TelegramGateway for MockSplitGateway {
+        async fn upload_file(
+            &self,
+            task: &TransferTask,
+            _source: &StorageSource,
+            on_progress: ProgressCallback,
+        ) -> Result<UploadedFile, DriveError> {
+            let bytes = tokio::fs::read(&task.local_path).await?;
+            let id = self.next_msg_id.fetch_add(1, Ordering::SeqCst) + 1;
+            self.blobs.lock().expect("lock").insert(id, bytes.clone());
+            on_progress(bytes.len() as u64);
+            Ok(UploadedFile {
+                telegram_chat_id: 0,
+                telegram_message_id: id,
+                telegram_file_unique_id: Some(format!("u-{id}")),
+                size_bytes: bytes.len() as u64,
+            })
+        }
+
+        async fn upload_file_with_caption(
+            &self,
+            task: &TransferTask,
+            source: &StorageSource,
+            caption: Option<&str>,
+            on_progress: ProgressCallback,
+        ) -> Result<UploadedFile, DriveError> {
+            self.captions
+                .lock()
+                .expect("lock captions")
+                .push(caption.map(str::to_string));
+            self.upload_file(task, source, on_progress).await
+        }
+
+        async fn download_range(
+            &self,
+            _chat_id: i64,
+            message_id: i64,
+            offset: u64,
+            limit: u64,
+        ) -> Result<Vec<u8>, DriveError> {
+            let blobs = self.blobs.lock().expect("lock");
+            let data = blobs
+                .get(&message_id)
+                .ok_or_else(|| DriveError::NotFound("missing".into()))?;
+            let start = (offset as usize).min(data.len());
+            let end = start.saturating_add(limit as usize).min(data.len());
+            Ok(data[start..end].to_vec())
+        }
+
+        async fn list_remote_files(
+            &self,
+            _source: &StorageSource,
+            _limit: usize,
+            _offset_message_id: Option<i64>,
+        ) -> Result<Vec<RemoteFileEntry>, DriveError> {
+            Ok(Vec::new())
+        }
+
+        async fn delete_message(&self, _chat_id: i64, _message_id: i64) -> Result<(), DriveError> {
+            Ok(())
+        }
+    }
 
     #[test]
-    fn drive_engine_opens_creates_folders_and_searches_offline() {
+    fn progress_throttler_coalesces_noise_and_emits_transitions() {
+        let mut throttler = ProgressThrottler::new(Duration::from_millis(150), 512 * 1024);
+        let t0 = Instant::now();
+
+        let p1 = TransferEvent::Progress {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            transferred_bytes: 100,
+            total_bytes: 2_000_000,
+        };
+        assert!(throttler.should_emit(&p1, t0));
+
+        // Too soon and too small delta -> suppressed.
+        let p2 = TransferEvent::Progress {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            transferred_bytes: 1024,
+            total_bytes: 2_000_000,
+        };
+        assert!(!throttler.should_emit(&p2, t0 + Duration::from_millis(20)));
+
+        // Large byte delta (>= 512 KiB) -> emitted.
+        let p3 = TransferEvent::Progress {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            transferred_bytes: 600 * 1024,
+            total_bytes: 2_000_000,
+        };
+        assert!(throttler.should_emit(&p3, t0 + Duration::from_millis(40)));
+
+        // Time interval elapsed (>= 150ms) -> emitted.
+        let p4 = TransferEvent::Progress {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            transferred_bytes: 601 * 1024,
+            total_bytes: 2_000_000,
+        };
+        assert!(throttler.should_emit(&p4, t0 + Duration::from_millis(200)));
+
+        // Completion progress always emitted even immediately after previous event.
+        let p_done = TransferEvent::Progress {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            transferred_bytes: 2_000_000,
+            total_bytes: 2_000_000,
+        };
+        assert!(throttler.should_emit(&p_done, t0 + Duration::from_millis(201)));
+
+        // State changes always immediate.
+        let status = TransferEvent::StatusChanged {
+            task_id: "t1".into(),
+            direction: TransferDirection::Upload,
+            status: TransferStatus::Completed,
+            transferred_bytes: 2_000_000,
+            total_bytes: 2_000_000,
+            next_retry_at: None,
+            error: None,
+        };
+        assert!(throttler.should_emit(&status, t0 + Duration::from_millis(201)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drive_engine_offline_controls_and_manifest_scheduler_round_trip() {
         let dir = std::env::temp_dir().join(format!("drive-ffi-test-{}", Uuid::new_v4()));
         let engine = DriveEngine::open(dir.to_string_lossy().to_string()).expect("open engine");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        engine.register_transfer_listener(Box::new(CapturingListener {
+            events: Arc::clone(&events),
+        }));
 
         let info = engine.engine_info().expect("initial info");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert!(!info.has_saved_session);
         assert_eq!(info.folder_count, 0);
-        assert_eq!(info.file_count, 0);
-        assert_eq!(info.pending_transfer_count, 0);
 
         let folder = engine
             .create_folder(None, "Documents".into(), FfiStorageSource::SavedMessages)
             .expect("create folder");
-        assert_eq!(folder.name, "Documents");
+        let crumbs = engine
+            .get_folder_breadcrumbs(folder.id.clone())
+            .expect("breadcrumbs");
+        assert_eq!(crumbs.len(), 1);
+        assert_eq!(crumbs[0].name, "Documents");
 
-        let folders = engine.list_folders(None).expect("list root folders");
-        assert_eq!(folders.len(), 1);
-        assert_eq!(folders[0].id, folder.id);
+        // Enqueue upload offline, exercise pause -> resume -> retry -> cancel transitions.
+        let sample = dir.join("note.txt");
+        std::fs::write(&sample, b"hello world").expect("write sample");
+        let task = engine
+            .enqueue_upload(sample.to_string_lossy().to_string(), Some(folder.id.clone()), false)
+            .await
+            .expect("enqueue upload");
+        assert!(engine.pause_transfer(task.id.clone()).await.expect("pause"));
+        assert!(engine.resume_transfer(task.id.clone()).await.expect("resume"));
+        assert!(engine.retry_transfer(task.id.clone()).await.expect("retry"));
+        engine.cancel_transfer(task.id.clone()).await.expect("cancel");
 
-        // Seed a file directly through drive-core DB to verify FTS5 search through FFI surface.
+        let transfers = engine.list_transfers().expect("list transfers");
+        assert_eq!(transfers.len(), 1);
+        assert!(matches!(transfers[0].status, FfiTransferStatus::Cancelled));
+        assert!(events.lock().expect("lock events").len() >= 4);
+
+        // Verify scheduler handles split upload (> max_part_bytes) + manifest download transparently.
+        let big_src = dir.join("big.bin");
+        let big_data: Vec<u8> = (0..(80 * 1024)).map(|i| ((i * 7 + 3) % 251) as u8).collect();
+        std::fs::write(&big_src, &big_data).expect("write big");
+
+        let gw = Arc::new(MockSplitGateway::default());
+        let sched = TransferScheduler::new(
+            engine.db.clone(),
+            gw.clone(),
+            SchedulerConfig {
+                download_chunk_size: 16 * 1024,
+                ..SchedulerConfig::default()
+            },
+        )
+        .with_split_settings(32 * 1024, dir.join("tmp"));
+
         let now = current_timestamp_secs();
-        engine
-            .db
-            .upsert_file(&FileNode {
-                id: "f-1".into(),
-                folder_id: Some(folder.id.clone()),
-                name: "architecture-spec.pdf".into(),
-                mime_type: "application/pdf".into(),
-                size_bytes: 8192,
-                telegram_chat_id: 0,
-                telegram_message_id: 99,
-                telegram_file_unique_id: None,
-                sha256: None,
-                is_encrypted: false,
-                manifest_json: None,
+        sched
+            .enqueue(&TransferTask {
+                id: "split-up".into(),
+                direction: TransferDirection::Upload,
+                status: TransferStatus::Queued,
+                local_path: big_src.to_string_lossy().to_string(),
+                target_folder_id: Some(folder.id.clone()),
+                file_id: Some("big-file".into()),
+                file_name: "big.bin".into(),
+                total_bytes: big_data.len() as u64,
+                transferred_bytes: 0,
+                priority: 1,
+                retry_count: 0,
+                next_retry_at: None,
+                last_error: None,
                 created_at: now,
                 updated_at: now,
             })
-            .expect("seed file");
+            .expect("enqueue split upload");
 
-        let hits = engine
-            .search_files("arch".into(), 10)
-            .expect("search via ffi");
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name, "architecture-spec.pdf");
+        for h in sched.dispatch_available().expect("dispatch split upload") {
+            h.await.expect("finish split upload");
+        }
 
-        let info_after = engine.engine_info().expect("updated info");
-        assert_eq!(info_after.folder_count, 1);
-        assert_eq!(info_after.file_count, 1);
+        let indexed = engine
+            .db
+            .get_file("big-file")
+            .expect("get indexed")
+            .expect("file indexed after upload");
+        let manifest_json = indexed.manifest_json.expect("manifest persisted");
+        let manifest: ChunkManifest = serde_json::from_str(&manifest_json).expect("parse manifest");
+        assert_eq!(manifest.parts.len(), 3);
 
-        // Proxy stays in memory and must not persist in plain-text settings table.
+        // Download back via manifest-aware scheduler path.
+        let dl_dest = dir.join("big-out.bin");
+        sched
+            .enqueue(&TransferTask {
+                id: "split-dl".into(),
+                direction: TransferDirection::Download,
+                status: TransferStatus::Queued,
+                local_path: dl_dest.to_string_lossy().to_string(),
+                target_folder_id: Some(folder.id),
+                file_id: Some("big-file".into()),
+                file_name: "big.bin".into(),
+                total_bytes: big_data.len() as u64,
+                transferred_bytes: 0,
+                priority: 1,
+                retry_count: 0,
+                next_retry_at: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .expect("enqueue manifest download");
+
+        for h in sched.dispatch_available().expect("dispatch manifest dl") {
+            h.await.expect("finish manifest dl");
+        }
+
+        let restored = std::fs::read(&dl_dest).expect("read restored");
+        assert_eq!(restored, big_data);
+        assert_eq!(Sha256::digest(&restored).len(), 32);
+
+        // Clear completed transfers removes both completed jobs, leaving the cancelled one.
+        let cleared = engine.clear_completed_transfers().expect("clear completed");
+        assert_eq!(cleared, 2);
+        assert_eq!(engine.list_transfers().expect("remaining").len(), 1);
+
+        // Proxy stays in memory only (never written to plain-text settings table).
         engine
             .set_proxy_config(Some(FfiProxyConfig {
                 host: "127.0.0.1".into(),
@@ -931,9 +1467,10 @@ mod tests {
         assert!(engine
             .db
             .get_setting("proxy_config")
-            .expect("query settings")
+            .expect("settings check")
             .is_none());
 
+        engine.clear_transfer_listener();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -43,6 +43,23 @@ pub trait TelegramGateway: Send + Sync {
         on_progress: ProgressCallback,
     ) -> Result<UploadedFile, DriveError>;
 
+    /// Streams a file with an optional Telegram caption (used for virtual folder tags).
+    async fn upload_file_with_caption(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        let _ = caption;
+        self.upload_file(task, source, on_progress).await
+    }
+
+    /// Requests cancellation of an in-flight transfer task, if supported by the transport.
+    fn cancel_transfer(&self, task_id: &str) {
+        let _ = task_id;
+    }
+
     /// Downloads up to `limit` bytes starting at `offset` for the given Telegram message.
     async fn download_range(
         &self,
