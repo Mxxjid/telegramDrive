@@ -73,6 +73,32 @@ impl Database {
         Ok(version)
     }
 
+    /// Returns total count of indexed folders.
+    pub fn count_folders(&self) -> Result<u64, DriveError> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM folders", [], |row| row.get(0))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// Returns total count of indexed files.
+    pub fn count_files(&self) -> Result<u64, DriveError> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// Returns count of queued, running, paused, or rate-limited transfers.
+    pub fn count_pending_transfers(&self) -> Result<u64, DriveError> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM transfer_queue
+             WHERE status IN ('queued', 'running', 'paused', 'rate_limited')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     // -------------------------------------------------------------------------
     // Folders
     // -------------------------------------------------------------------------

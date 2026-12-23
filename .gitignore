@@ -10,6 +10,10 @@ local.properties
 *.jks
 *.keystore
 
+# Generated UniFFI bindings & compiled native libraries
+apps/android/app/src/main/java/uniffi/
+apps/android/app/src/main/jniLibs/
+
 # Telegram sessions & local databases
 *.session
 *.db
