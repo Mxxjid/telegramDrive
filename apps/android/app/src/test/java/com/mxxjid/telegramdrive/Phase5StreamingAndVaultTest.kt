@@ -86,12 +86,13 @@ class Phase5StreamingAndVaultTest {
         val dir = Files.createTempDirectory("td-preview-cache-test").toFile()
         try {
             val cache = PreviewCacheManager(dir, maxBytes = 10L)
-            val f1 = cache.put("k1", byteArrayOf(1, 2, 3, 4))
+            val jpegStub = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+            val f1 = cache.put("k1", jpegStub)!!
             f1.setLastModified(1_000L)
-            val f2 = cache.put("k2", byteArrayOf(5, 6, 7, 8))
+            val f2 = cache.put("k2", jpegStub)!!
             f2.setLastModified(2_000L)
             // Adding 4 more bytes forces total=12 > 10, evicting oldest (k1).
-            cache.put("k3", byteArrayOf(9, 10, 11, 12))
+            assertNotNull(cache.put("k3", jpegStub))
 
             assertNull(cache.get("k1"))
             assertNotNull(cache.get("k2"))
