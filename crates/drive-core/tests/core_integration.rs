@@ -95,14 +95,14 @@ fn sqlite_wal_mode_and_schema_migrations_are_idempotent() {
     {
         let db = Database::open(&db_path).expect("open file-backed db");
         assert_eq!(db.journal_mode().expect("journal mode").to_lowercase(), "wal");
-        assert_eq!(db.schema_version().expect("schema version"), 2);
+        assert_eq!(db.schema_version().expect("schema version"), 3);
         db.set_setting("proxy_enabled", "false")
             .expect("set setting");
     }
 
     {
         let db = Database::open(&db_path).expect("reopen db");
-        assert_eq!(db.schema_version().expect("schema version"), 2);
+        assert_eq!(db.schema_version().expect("schema version"), 3);
         assert_eq!(
             db.get_setting("proxy_enabled").expect("get setting").as_deref(),
             Some("false")

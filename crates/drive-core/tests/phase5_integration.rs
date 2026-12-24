@@ -144,7 +144,7 @@ fn sample_file(id: &str, name: &str, mime: &str, size: u64, encrypted: bool, enc
 #[test]
 fn migration_v2_playback_positions_media_and_vault_filters() {
     let db = Database::open_in_memory().expect("open in-memory");
-    assert_eq!(db.schema_version().expect("version"), 2);
+    assert_eq!(db.schema_version().expect("version"), 3);
 
     db.upsert_file(&sample_file("v1", "clip.mp4", "video/mp4", 5000, false, None))
         .expect("insert video");
