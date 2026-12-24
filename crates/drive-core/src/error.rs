@@ -29,6 +29,9 @@ pub enum DriveError {
     #[error("transfer cancelled")]
     TransferCancelled,
 
+    #[error("transfer paused")]
+    TransferPaused,
+
     #[error("internal error: {0}")]
     Internal(String),
 }

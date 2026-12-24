@@ -509,6 +509,24 @@ private fun TelegramDriveRoot(
                         imageLoader = appContainer.imageLoader,
                         container = appContainer,
                         onClose = { activePhotoGallery = null },
+                        onDownloadPhoto = { target ->
+                            val match = (driveState.files + driveState.searchResults + vaultState.files)
+                                .firstOrNull { it.id == target.fileId }
+                            if (match != null) {
+                                driveViewModel.downloadFile(match)
+                            }
+                        },
+                        onDeletePhoto = { target, deleteRemote ->
+                            val driveMatch = (driveState.files + driveState.searchResults)
+                                .firstOrNull { it.id == target.fileId }
+                            val vaultMatch = vaultState.files.firstOrNull { it.id == target.fileId }
+                            when {
+                                vaultMatch != null -> vaultViewModel.deleteVaultFile(vaultMatch, deleteRemote)
+                                driveMatch != null -> driveViewModel.deleteFile(driveMatch, deleteRemote)
+                            }
+                            activePhotoGallery = null
+                            mediaViewModel.load(showSpinner = false)
+                        },
                     )
                 }
 

@@ -18,7 +18,7 @@ use crate::crypto::vault::{
 };
 use crate::db::Database;
 use crate::error::DriveError;
-use crate::gateway::{ProgressCallback, TelegramGateway};
+use crate::gateway::{ProgressCallback, TelegramGateway, UploadCheckpoint};
 use crate::models::{
     current_timestamp_secs, ChunkManifest, FileNode, StorageSource, TransferDirection,
     TransferStatus, TransferTask,
@@ -163,6 +163,7 @@ impl TransferScheduler {
             now,
         )?;
         self.gateway.cancel_transfer(task_id);
+        self.gateway.pause_transfer(task_id);
         let _ = self.events.send(TransferEvent::StatusChanged {
             task_id: task.id,
             direction: task.direction,
@@ -664,11 +665,45 @@ async fn execute_upload(
             virtual_caption.as_deref()
         };
 
+        let resume_state = if !task.encrypt_vault {
+            db.get_upload_resume_state(&task.id).ok().flatten()
+        } else {
+            None
+        };
+        let (initial_file_id, completed_parts) = match resume_state {
+            Some((fid, parts, _)) => (Some(fid), parts),
+            None => (None, Vec::new()),
+        };
+        let db_ckpt = db.clone();
+        let tid_ckpt = task.id.clone();
+        let db_reset = db.clone();
+        let tid_reset = task.id.clone();
+        let db_pause = db.clone();
+        let tid_pause = task.id.clone();
+        let checkpoint = UploadCheckpoint {
+            initial_file_id,
+            completed_parts,
+            on_part_saved: Arc::new(move |fid, parts, next_idx, bytes| {
+                let _ = db_ckpt.save_upload_resume_state(&tid_ckpt, fid, parts, next_idx, bytes);
+            }),
+            on_reset: Arc::new(move || {
+                let _ = db_reset.clear_upload_resume_state(&tid_reset);
+            }),
+            should_pause: Arc::new(move || {
+                db_pause
+                    .get_transfer(&tid_pause)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| matches!(t.status, TransferStatus::Paused))
+            }),
+        };
+
         match gateway
-            .upload_file_with_caption(&upload_task, &source, caption_opt, on_progress)
+            .upload_file_resumable(&upload_task, &source, caption_opt, Some(checkpoint), on_progress)
             .await
         {
             Ok(uploaded) => {
+                let _ = db.clear_upload_resume_state(&task.id);
                 let final_bytes = if task.encrypt_vault {
                     plaintext_size
                 } else {
@@ -1256,8 +1291,8 @@ fn handle_task_error(
     err: DriveError,
     max_flood_wait_retries: u32,
 ) {
-    // Preserve explicit Paused state if cancel_transfer fired to halt a paused job.
-    if matches!(err, DriveError::TransferCancelled) {
+    // Preserve explicit Paused state if cancel_transfer or pause_transfer fired to halt a paused job.
+    if matches!(err, DriveError::TransferCancelled | DriveError::TransferPaused) {
         if let Ok(Some(current)) = db.get_transfer(&task.id) {
             if matches!(current.status, TransferStatus::Paused | TransferStatus::Cancelled) {
                 let _ = db.update_transfer_progress(&task.id, transferred_bytes, current_timestamp_secs());
@@ -1294,6 +1329,10 @@ fn handle_task_error(
                     Some(err.to_string()),
                 )
             }
+        }
+        DriveError::TransferPaused => {
+            debug!(task_id = %task.id, "transfer paused with checkpoint");
+            (TransferStatus::Paused, task.retry_count, None, None)
         }
         DriveError::TransferCancelled => {
             debug!(task_id = %task.id, "transfer cancelled");
@@ -1357,10 +1396,19 @@ fn detect_mime_type(file_name: &str, local_path: &Path) -> String {
             }
             if slice.len() >= 12 && &slice[4..8] == b"ftyp" {
                 let brand = &slice[8..12];
-                if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
+                if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc" | b"hevx") {
                     return "image/heic".to_string();
                 }
+                if matches!(brand, b"avif" | b"avis") {
+                    return "image/avif".to_string();
+                }
                 return "video/mp4".to_string();
+            }
+            if slice.len() >= 2 && slice[0] == b'B' && slice[1] == b'M' {
+                return "image/bmp".to_string();
+            }
+            if slice.len() >= 4 && slice[..4] == [0x00, 0x00, 0x01, 0x00] {
+                return "image/x-icon".to_string();
             }
             if slice.len() >= 8 && &slice[4..8] == b"ftyp" {
                 return "video/mp4".to_string();
@@ -1391,6 +1439,9 @@ fn guess_mime_type(file_name: &str) -> String {
         "webp" => "image/webp",
         "gif" => "image/gif",
         "heic" | "heif" => "image/heic",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
         "pdf" => "application/pdf",
         "zip" => "application/zip",
         "rar" => "application/vnd.rar",

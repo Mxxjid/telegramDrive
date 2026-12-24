@@ -9,9 +9,10 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toOkioPath
 import uniffi.drive_ffi.DriveEngine
-import java.io.File
 
 data class TelegramPreviewKey(
     val fileId: String,
@@ -32,7 +33,8 @@ class TelegramPreviewKeyer : Keyer<TelegramPreviewKey> {
 
 /**
  * Coil 3 [Fetcher] loading non-encrypted Telegram thumbnails/previews through Rust's
- * `fetchFilePreview` into a bounded 64 MiB LRU disk cache (`cacheDir/media_previews`).
+ * `fetchFilePreview` into a bounded 64 MiB LRU disk cache (`cacheDir/media_previews`),
+ * automatically downsampling large/HEIC/AVIF/PNG documents to crisp 480px JPEGs off the main thread.
  */
 class TelegramPreviewFetcher(
     private val data: TelegramPreviewKey,
@@ -48,24 +50,39 @@ class TelegramPreviewFetcher(
                     file = cachedFile.toOkioPath(),
                     fileSystem = options.fileSystem,
                 ),
-                mimeType = data.mimeType ?: "image/jpeg",
+                mimeType = "image/jpeg",
                 dataSource = DataSource.DISK,
             )
         }
 
         val engine = engineProvider().getOrNull() ?: return null
-        val bytes = runCatching {
-            engine.fetchFilePreview(data.fileId, data.maxBytes.toUInt())
-        }.getOrNull() ?: return null
-        if (!PreviewCacheManager.isValidImageBytes(bytes)) return null
+        val rawBytes = withContext(Dispatchers.IO) {
+            runCatching {
+                engine.fetchFilePreview(data.fileId, data.maxBytes.toUInt())
+            }.getOrNull()
+        } ?: return null
+        if (!PreviewCacheManager.isValidImageBytes(rawBytes)) return null
 
-        val savedFile = cache.put(data.cacheKey, bytes) ?: return null
+        val shouldTranscode = rawBytes.size > 160 * 1024 ||
+            PreviewCacheManager.isHeifOrAvif(rawBytes) ||
+            (rawBytes.size >= 4 && rawBytes[0] == 0x89.toByte() && rawBytes[1] == 0x50.toByte()) ||
+            (rawBytes.size >= 2 && rawBytes[0] == 'B'.code.toByte() && rawBytes[1] == 'M'.code.toByte())
+
+        val bytesToCache = if (shouldTranscode) {
+            withContext(Dispatchers.IO) {
+                PreviewCacheManager.downsampleToThumbnailJpeg(rawBytes) ?: rawBytes
+            }
+        } else {
+            rawBytes
+        }
+
+        val savedFile = cache.put(data.cacheKey, bytesToCache) ?: return null
         return SourceFetchResult(
             source = ImageSource(
                 file = savedFile.toOkioPath(),
                 fileSystem = options.fileSystem,
             ),
-            mimeType = detectMimeType(bytes, data.mimeType),
+            mimeType = detectMimeType(bytesToCache, data.mimeType),
             dataSource = DataSource.NETWORK,
         )
     }
@@ -75,6 +92,7 @@ class TelegramPreviewFetcher(
         bytes.size >= 4 && (bytes[0].toInt() and 0xFF) == 0x89 && bytes[1] == 0x50.toByte() -> "image/png"
         bytes.size >= 12 && bytes[8] == 'W'.code.toByte() -> "image/webp"
         bytes.size >= 3 && bytes[0] == 'G'.code.toByte() -> "image/gif"
+        PreviewCacheManager.isHeifOrAvif(bytes) -> "image/heic"
         !fallback.isNullOrBlank() -> fallback
         else -> "image/jpeg"
     }

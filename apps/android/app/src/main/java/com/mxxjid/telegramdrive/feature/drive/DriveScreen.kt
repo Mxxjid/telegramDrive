@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -53,6 +52,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -60,21 +60,19 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -233,11 +231,11 @@ fun DriveBrowserScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Sleek 46dp FTS5 search bar pill.
+                // Sleek 48dp FTS5 search bar pill.
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(48.dp)
                         .clip(CircleShape)
                         .background(colors.card)
                         .border(
@@ -245,14 +243,14 @@ fun DriveBrowserScreen(
                             color = if (displayingSearch) colors.accent.copy(alpha = 0.5f) else colors.border,
                             shape = CircleShape,
                         )
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
                         tint = if (displayingSearch) colors.accent else colors.textMuted,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -306,10 +304,10 @@ fun DriveBrowserScreen(
                     }
                 }
 
-                // Compact account avatar with live connection ring/dot.
+                // Clean 42dp profile avatar with live status dot.
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .pressScale(pressedScale = 0.92f, hapticOnPress = true)
                         .clickable { onAccountSheetVisible(true) },
                     contentAlignment = Alignment.Center,
@@ -318,20 +316,19 @@ fun DriveBrowserScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .background(colors.card)
-                            .border(1.5.dp, statusColor.copy(alpha = 0.75f), CircleShape),
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.14f else 0.18f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = accountInitial,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.textPrimary,
+                            color = colors.accent,
                         )
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(2.dp)
+                            .padding(1.dp)
                             .size(11.dp)
                             .clip(CircleShape)
                             .background(statusColor)
@@ -340,113 +337,87 @@ fun DriveBrowserScreen(
                 }
             }
 
-            // 2. Compact secondary strip: scrollable Storage Root chips + Sort & Layout pills.
+            // 2. Ultra-clean compact control bar: Sort pill (left) + Segmented Grid/List toggle (right).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 2.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val sortLabel = when (state.sortOption) {
+                    DriveSortOption.DateNewest -> "Date ↓"
+                    DriveSortOption.NameAsc -> "Name A–Z"
+                    DriveSortOption.SizeLargest -> "Size ↓"
+                }
+                Row(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .pressScale(pressedScale = 0.94f, hapticOnPress = true)
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .clickable { sortMenuExpanded = true }
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    items(state.roots, key = { it.id }) { root ->
-                        val selected = root.id == state.selectedRootId
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) colors.accent else colors.card,
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
-                            label = "root-chip-bg",
-                        )
-                        val borderColor by animateColorAsState(
-                            targetValue = if (selected) colors.accent else colors.border,
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
-                            label = "root-chip-border",
-                        )
-                        Text(
-                            text = root.title,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (selected) colors.onAccent else colors.textSecondary,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .pressScale(pressedScale = 0.94f, hapticOnPress = true)
-                                .clip(CircleShape)
-                                .background(bg)
-                                .border(1.dp, borderColor, CircleShape)
-                                .clickable { onSelectRoot(root) }
-                                .padding(horizontal = 13.dp, vertical = 7.dp),
-                        )
-                    }
-                    item(key = "add-channel") {
-                        Row(
-                            modifier = Modifier
-                                .pressScale(pressedScale = 0.94f)
-                                .clip(CircleShape)
-                                .background(colors.surface)
-                                .border(1.dp, colors.border, CircleShape)
-                                .clickable { onNewChannelDialogVisible(true) }
-                                .padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "Channel",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent,
-                            )
-                        }
-                    }
+                    Text(
+                        text = sortLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Sort options",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
-                // Trailing Sort & Grid/List toggle pills.
+                // Clean 2-part segmented Grid / List toggle.
                 Row(
-                    modifier = Modifier.padding(end = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .padding(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box {
-                        ToolbarIconPill(
-                            icon = Icons.Rounded.SwapVert,
-                            contentDescription = "Sort (${state.sortOption.label})",
-                            onClick = { sortMenuExpanded = true },
+                    val isGrid = state.viewMode == DriveViewMode.Grid
+                    Box(
+                        modifier = Modifier
+                            .size(width = 38.dp, height = 30.dp)
+                            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
+                            .clip(CircleShape)
+                            .background(if (isGrid) colors.card else Color.Transparent)
+                            .clickable { if (!isGrid) onToggleViewMode() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GridView,
+                            contentDescription = "Grid view",
+                            tint = if (isGrid) colors.textPrimary else colors.textMuted,
+                            modifier = Modifier.size(17.dp),
                         )
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
-                            containerColor = colors.surfaceElevated,
-                        ) {
-                            DriveSortOption.entries.forEach { option ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = option.label,
-                                            fontWeight = if (state.sortOption == option) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (state.sortOption == option) colors.accent else colors.textPrimary,
-                                        )
-                                    },
-                                    onClick = {
-                                        sortMenuExpanded = false
-                                        onSelectSort(option)
-                                    },
-                                )
-                            }
-                        }
                     }
-                    ToolbarIconPill(
-                        icon = if (state.viewMode == DriveViewMode.Grid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                        contentDescription = "Toggle Grid or List view",
-                        onClick = onToggleViewMode,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 38.dp, height = 30.dp)
+                            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
+                            .clip(CircleShape)
+                            .background(if (!isGrid) colors.card else Color.Transparent)
+                            .clickable { if (isGrid) onToggleViewMode() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ViewAgenda,
+                            contentDescription = "List view",
+                            tint = if (!isGrid) colors.textPrimary else colors.textMuted,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
 
@@ -734,6 +705,17 @@ fun DriveBrowserScreen(
         }
     }
 
+    if (sortMenuExpanded) {
+        SortOptionsSheet(
+            selected = state.sortOption,
+            onDismiss = { sortMenuExpanded = false },
+            onSelect = { option ->
+                sortMenuExpanded = false
+                onSelectSort(option)
+            },
+        )
+    }
+
     if (state.showCreateSheet) {
         CreateOrUploadSheet(
             onDismiss = { onCreateSheetVisible(false) },
@@ -824,32 +806,6 @@ fun DriveBrowserScreen(
 }
 
 @Composable
-private fun ToolbarIconPill(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    val colors = DriveTheme.colors
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
-            .clip(CircleShape)
-            .background(colors.card)
-            .border(1.dp, colors.border, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
 private fun SectionMicroHeader(
     title: String,
     modifier: Modifier = Modifier,
@@ -871,39 +827,49 @@ private fun FolderTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = DriveTheme.colors
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .pressScale(pressedScale = 0.965f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .border(0.5.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
+                .fillMaxWidth()
+                .aspectRatio(1.25f)
+                .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.13f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Folder,
                 contentDescription = null,
                 tint = colors.accent,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(46.dp),
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = folder.name,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = Formatters.cleanDisplayName(folder.name),
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Folder",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -954,7 +920,7 @@ private fun FileCardGrid(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = file.name,
+                    text = Formatters.cleanDisplayName(file.name),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -1086,7 +1052,7 @@ private fun FileRowList(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = file.name,
+                text = Formatters.cleanDisplayName(file.name),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                 color = colors.textPrimary,
                 maxLines = 1,
@@ -1117,11 +1083,10 @@ private fun FileRowList(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateOrUploadSheet(
+private fun SortOptionsSheet(
+    selected: DriveSortOption,
     onDismiss: () -> Unit,
-    onUploadFiles: () -> Unit,
-    onNewFolder: () -> Unit,
-    onNewChannel: () -> Unit,
+    onSelect: (DriveSortOption) -> Unit,
 ) {
     val colors = DriveTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1137,35 +1102,174 @@ private fun CreateOrUploadSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 26.dp),
         ) {
             Text(
-                text = "Create or Upload",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                text = "Sort by",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.card),
+            ) {
+                val labels = mapOf(
+                    DriveSortOption.DateNewest to ("Date modified" to "Newest first"),
+                    DriveSortOption.NameAsc to ("Name" to "A to Z"),
+                    DriveSortOption.SizeLargest to ("File size" to "Largest first"),
+                )
+                DriveSortOption.entries.forEachIndexed { idx, option ->
+                    val isSelected = option == selected
+                    val (title, subtitle) = labels[option] ?: (option.label to "")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressScale(pressedScale = 0.98f, hapticOnPress = true)
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (isSelected) colors.accent else colors.textPrimary,
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted,
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (idx < DriveSortOption.entries.lastIndex) {
+                        HorizontalDivider(
+                            color = colors.border.copy(alpha = 0.6f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateOrUploadSheet(
+    onDismiss: () -> Unit,
+    onUploadFiles: () -> Unit,
+    onNewFolder: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onNewChannel: () -> Unit,
+) {
+    val colors = DriveTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Add to Drive",
+                style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary,
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            SheetActionRow(
-                icon = Icons.Rounded.UploadFile,
-                title = "Upload Files",
-                subtitle = "Stream from device in 512 KiB chunks",
-                tint = colors.accent,
-                onClick = onUploadFiles,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CreateActionTile(
+                    icon = Icons.Rounded.UploadFile,
+                    title = "Upload Files",
+                    subtitle = "Photos, videos & documents",
+                    tint = colors.accent,
+                    onClick = onUploadFiles,
+                    modifier = Modifier.weight(1f),
+                )
+                CreateActionTile(
+                    icon = Icons.Rounded.CreateNewFolder,
+                    title = "New Folder",
+                    subtitle = "Organize your cloud files",
+                    tint = colors.success,
+                    onClick = onNewFolder,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DriveTheme.colors
+    Column(
+        modifier = modifier
+            .pressScale(pressedScale = 0.95f, hapticOnPress = true)
+            .clip(RoundedCornerShape(20.dp))
+            .background(tint.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(tint.copy(alpha = if (colors.isLight) 0.18f else 0.22f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
             )
-            SheetActionRow(
-                icon = Icons.Rounded.CreateNewFolder,
-                title = "New Virtual Folder",
-                subtitle = "Organize files inside current space",
-                tint = colors.textPrimary,
-                onClick = onNewFolder,
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.textPrimary,
+                maxLines = 1,
             )
-            SheetActionRow(
-                icon = Icons.Rounded.Add,
-                title = "New Telegram Channel",
-                subtitle = "Create a private channel storage root",
-                tint = colors.success,
-                onClick = onNewChannel,
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1224,7 +1328,7 @@ private fun FileDetailsSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = file.name,
+                        text = Formatters.cleanDisplayName(file.name),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         maxLines = 2,
@@ -1349,122 +1453,166 @@ private fun AccountConnectionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Flagship hero profile row.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(60.dp)
                         .clip(CircleShape)
-                        .background(colors.accent.copy(alpha = 0.14f)),
+                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.14f else 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = (authState.account?.firstName?.firstOrNull() ?: 'T').uppercase(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = colors.accent,
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = authState.account?.firstName ?: "Offline Workspace",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    val subtitle = when {
-                        authState.account?.username != null -> "@${authState.account.username}"
-                        authState.isConnected -> "Connected to Telegram"
-                        else -> "Offline cache mode"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        authState.account?.username?.takeIf { it.isNotBlank() }?.let { username ->
+                            Text(
+                                text = "@$username",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        val statusColor = if (authState.isConnected) colors.success else colors.warning
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(statusColor.copy(alpha = if (colors.isLight) 0.12f else 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor),
+                            )
+                            Text(
+                                text = if (authState.isConnected) "Connected" else "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                            )
+                        }
                     }
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (authState.isConnected) colors.success else colors.warning),
-                )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            SheetActionRow(
-                icon = Icons.Rounded.Settings,
-                title = "Settings",
-                subtitle = "Theme, App Lock PIN, storage cache & account",
-                tint = colors.accent,
-                onClick = onOpenSettings,
-            )
-            SheetActionRow(
-                icon = Icons.Rounded.Security,
-                title = "SOCKS5 Proxy",
-                subtitle = if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Disabled",
-                tint = if (authState.proxy.isActive) colors.success else colors.textPrimary,
-                onClick = onOpenProxy,
-            )
-            if (!authState.isConnected) {
-                SheetActionRow(
-                    icon = Icons.Rounded.Refresh,
-                    title = "Reconnect to Telegram",
-                    subtitle = "Retry MTProto session connection",
+
+            // Single grouped rounded container with 0.5dp hairlines (zero boxy nesting).
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.card),
+            ) {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Settings,
+                    title = "Settings",
+                    trailing = null,
                     tint = colors.accent,
-                    onClick = onReconnect,
+                    onClick = onOpenSettings,
+                )
+                HorizontalDivider(
+                    color = colors.border.copy(alpha = 0.6f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Security,
+                    title = "SOCKS5 Proxy",
+                    trailing = if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Off",
+                    tint = if (authState.proxy.isActive) colors.success else colors.textSecondary,
+                    onClick = onOpenProxy,
+                )
+                if (!authState.isConnected) {
+                    HorizontalDivider(
+                        color = colors.border.copy(alpha = 0.6f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    ProfileMenuRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = "Reconnect",
+                        trailing = null,
+                        tint = colors.accent,
+                        onClick = onReconnect,
+                    )
+                }
+                HorizontalDivider(
+                    color = colors.border.copy(alpha = 0.6f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                ProfileMenuRow(
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    title = "Sign Out",
+                    trailing = null,
+                    tint = colors.error,
+                    titleColor = colors.error,
+                    onClick = onSignOut,
                 )
             }
-            SheetActionRow(
-                icon = Icons.AutoMirrored.Rounded.Logout,
-                title = "Sign Out",
-                subtitle = "Log out remotely and wipe local session",
-                tint = colors.error,
-                onClick = onSignOut,
-            )
         }
     }
 }
 
 @Composable
-private fun SheetActionRow(
+private fun ProfileMenuRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    trailing: String?,
     tint: Color,
+    titleColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val colors = DriveTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale(pressedScale = 0.975f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .height(56.dp)
+            .pressScale(pressedScale = 0.98f, hapticOnPress = true)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(tint.copy(alpha = if (colors.isLight) 0.11f else 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = titleColor ?: colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        if (!trailing.isNullOrBlank()) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary,
-            )
-            Text(
-                text = subtitle,
+                text = trailing,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.width(6.dp))
         }
         Icon(
             imageVector = Icons.Rounded.ChevronRight,

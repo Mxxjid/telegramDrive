@@ -93,6 +93,16 @@ jobs:
           cargo ndk --platform 26 -t arm64-v8a -o apps/android/app/src/main/jniLibs \
             build -p drive-ffi --lib --release
 
+      - name: Fetch offline Plus Jakarta Sans font family
+        run: |
+          mkdir -p apps/android/app/src/main/res/font
+          BASE="https://raw.githubusercontent.com/tokotype/PlusJakartaSans/master/fonts/ttf"
+          curl -fsSL "$BASE/PlusJakartaSans-Regular.ttf"  -o apps/android/app/src/main/res/font/plus_jakarta_sans_regular.ttf
+          curl -fsSL "$BASE/PlusJakartaSans-Medium.ttf"   -o apps/android/app/src/main/res/font/plus_jakarta_sans_medium.ttf
+          curl -fsSL "$BASE/PlusJakartaSans-SemiBold.ttf" -o apps/android/app/src/main/res/font/plus_jakarta_sans_semibold.ttf
+          curl -fsSL "$BASE/PlusJakartaSans-Bold.ttf"     -o apps/android/app/src/main/res/font/plus_jakarta_sans_bold.ttf
+          ls -lh apps/android/app/src/main/res/font/
+
       - name: Decode optional release signing keystore
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}

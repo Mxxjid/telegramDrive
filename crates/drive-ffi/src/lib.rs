@@ -53,6 +53,9 @@ pub enum FfiDriveError {
     #[error("transfer cancelled")]
     TransferCancelled,
 
+    #[error("transfer paused")]
+    TransferPaused,
+
     #[error("internal error: {detail}")]
     Internal { detail: String },
 }
@@ -68,6 +71,7 @@ impl From<DriveError> for FfiDriveError {
             DriveError::AuthRequired => Self::AuthRequired,
             DriveError::FloodWait { seconds } => Self::FloodWait { seconds },
             DriveError::TransferCancelled => Self::TransferCancelled,
+            DriveError::TransferPaused => Self::TransferPaused,
             DriveError::Internal(detail) => Self::Internal { detail },
         }
     }

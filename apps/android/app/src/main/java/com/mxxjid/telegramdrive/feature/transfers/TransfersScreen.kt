@@ -109,12 +109,33 @@ fun TransfersTabScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "header") {
-            Text(
-                text = "Transfers",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = colors.textPrimary,
-                modifier = Modifier.padding(bottom = 2.dp),
-            )
+            val totalSpeed = active.sumOf { it.speedBytesPerSec }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Transfers",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.textPrimary,
+                )
+                if (totalSpeed > 0L) {
+                    Text(
+                        text = Formatters.formatSpeed(totalSpeed),
+                        style = MaterialTheme.typography.labelMedium.merge(TabularNumStyle).copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = colors.accent,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.11f else 0.15f))
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    )
+                }
+            }
         }
 
         if (transfers.isNotEmpty()) {
@@ -381,26 +402,26 @@ private fun TransferRowCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .border(0.5.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(accent.copy(alpha = if (colors.isLight) 0.12f else 0.15f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(statusIcon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                Icon(statusIcon, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.fileName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    text = Formatters.cleanDisplayName(item.fileName),
+                    style = MaterialTheme.typography.titleSmall,
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -12,8 +12,8 @@ android {
         applicationId = "com.mxxjid.telegramdrive"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(10)) ?: 7
+        versionName = "0.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -62,6 +62,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

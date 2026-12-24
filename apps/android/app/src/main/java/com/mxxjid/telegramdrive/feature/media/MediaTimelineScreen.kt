@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -98,45 +100,14 @@ fun MediaTimelineScreen(
         ) {
             Text(
                 text = "Media",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineSmall,
                 color = colors.textPrimary,
             )
             Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MediaTabFilter.entries.forEach { filter ->
-                    val selected = filter == state.filter
-                    val bg by animateColorAsState(
-                        targetValue = if (selected) colors.accent else colors.card,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
-                        label = "media-filter-bg",
-                    )
-                    val borderColor by animateColorAsState(
-                        targetValue = if (selected) colors.accent else colors.border,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
-                        label = "media-filter-border",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .pressScale(pressedScale = 0.93f, hapticOnPress = true)
-                            .clip(CircleShape)
-                            .background(bg)
-                            .border(1.dp, borderColor, CircleShape)
-                            .clickable { onSelectFilter(filter) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (selected) colors.onAccent else colors.textSecondary,
-                        )
-                    }
-                }
-            }
+            MediaSegmentedFilter(
+                selected = state.filter,
+                onSelect = onSelectFilter,
+            )
         }
 
         PullToRefreshBox(
@@ -535,6 +506,85 @@ private fun AudioTrackCard(
                 tint = colors.accent,
                 modifier = Modifier.size(20.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun MediaSegmentedFilter(
+    selected: MediaTabFilter,
+    onSelect: (MediaTabFilter) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val options = remember {
+        listOf(
+            MediaTabFilter.All,
+            MediaTabFilter.Photos,
+            MediaTabFilter.Videos,
+            MediaTabFilter.Audio,
+        )
+    }
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .padding(4.dp),
+    ) {
+        val slotWidth = maxWidth / options.size
+        val indicatorOffset by androidx.compose.animation.core.animateDpAsState(
+            targetValue = slotWidth * selectedIndex,
+            animationSpec = DriveMotion.TabIndicatorSpring,
+            label = "media-seg-offset",
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.card),
+        )
+
+        Row(modifier = Modifier.matchParentSize()) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
+                    label = "media-seg-text",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (!isSelected) {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            }
+                            onSelect(option)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

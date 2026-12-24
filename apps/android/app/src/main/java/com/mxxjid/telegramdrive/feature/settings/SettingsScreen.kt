@@ -506,7 +506,11 @@ fun SettingsScreen(
             // 6. ABOUT
             GroupHeader("ABOUT")
             InsetGroupCard {
-                InsetRowItem(title = "App Version", value = "0.1.0", tabular = true)
+                InsetRowItem(
+                    title = "App Version",
+                    value = "v${com.mxxjid.telegramdrive.BuildConfig.VERSION_NAME}",
+                    tabular = true,
+                )
                 HairlineInsetDivider()
                 InsetRowItem(title = "Rust Core Engine", value = "v${settings.rustCoreVersion}", tabular = true)
                 HairlineInsetDivider()

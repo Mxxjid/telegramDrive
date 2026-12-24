@@ -32,6 +32,16 @@ pub struct RemoteFileEntry {
     pub created_at: i64,
 }
 
+/// Optional checkpoint hook for resumable parallel uploads backed by SQLite.
+#[derive(Clone)]
+pub struct UploadCheckpoint {
+    pub initial_file_id: Option<i64>,
+    pub completed_parts: Vec<i32>,
+    pub on_part_saved: Arc<dyn Fn(i64, &[i32], i32, u64) + Send + Sync>,
+    pub on_reset: Arc<dyn Fn() + Send + Sync>,
+    pub should_pause: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
 /// Transport-agnostic gateway isolating `drive-core` from concrete MTProto implementations.
 #[async_trait]
 pub trait TelegramGateway: Send + Sync {
@@ -53,6 +63,25 @@ pub trait TelegramGateway: Send + Sync {
     ) -> Result<UploadedFile, DriveError> {
         let _ = caption;
         self.upload_file(task, source, on_progress).await
+    }
+
+    /// Streams a file with optional caption and resumable part-level checkpoint hook.
+    async fn upload_file_resumable(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        checkpoint: Option<UploadCheckpoint>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        let _ = checkpoint;
+        self.upload_file_with_caption(task, source, caption, on_progress)
+            .await
+    }
+
+    /// Requests pause of an in-flight transfer task, preserving uploaded/downloaded progress.
+    fn pause_transfer(&self, task_id: &str) {
+        let _ = task_id;
     }
 
     /// Requests cancellation of an in-flight transfer task, if supported by the transport.

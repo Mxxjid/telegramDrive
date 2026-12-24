@@ -1,8 +1,9 @@
 //! Real [`TelegramGateway`] implementation built on `grammers` 0.12.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::SeekFrom;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -12,11 +13,14 @@ use grammers_client::peer::Peer;
 use grammers_session::Session;
 use grammers_session::types::{ChannelKind, PeerAuth, PeerId, PeerInfo, PeerRef};
 use grammers_tl_types as tl;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::task::JoinSet;
 
 use crate::error::DriveError;
-use crate::gateway::{ProgressCallback, RemoteFileEntry, TelegramGateway, UploadedFile};
+use crate::gateway::{
+    ProgressCallback, RemoteFileEntry, TelegramGateway, UploadCheckpoint, UploadedFile,
+};
 use crate::models::{StorageSource, TransferTask};
 use crate::telegram::auth::TelegramClient;
 use crate::telegram::range::MTPROTO_MAX_CHUNK_SIZE;
@@ -24,6 +28,15 @@ use crate::telegram::map_invocation_error;
 
 /// Fixed streaming upload chunk size (512 KiB).
 pub const UPLOAD_CHUNK_SIZE: usize = 512 * 1024;
+
+/// Maximum concurrent in-flight 512 KiB MTProto part requests per upload or download.
+pub const PARALLEL_TRANSFER_WORKERS: usize = 5;
+
+/// Reduced concurrency when throttled by Telegram FLOOD_WAIT.
+const THROTTLED_TRANSFER_WORKERS: usize = 2;
+
+/// Maximum image document size fetched when Telegram has no pre-generated thumbnail (HEIC/AVIF/PNG/WebP).
+const IMAGE_DOC_PREVIEW_CEILING: usize = 12 * 1024 * 1024;
 
 /// Telegram switches from `SaveFilePart` (+ MD5) to `SaveBigFilePart` above 10 MiB.
 const BIG_FILE_THRESHOLD: u64 = 10 * 1024 * 1024;
@@ -45,6 +58,7 @@ pub struct GrammersGateway {
     channel_hashes: AsyncMutex<HashMap<i64, i64>>,
     auth_copied_dcs: AsyncMutex<Vec<i32>>,
     cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl GrammersGateway {
@@ -56,6 +70,16 @@ impl GrammersGateway {
             channel_hashes: AsyncMutex::new(HashMap::new()),
             auth_copied_dcs: AsyncMutex::new(Vec::new()),
             cancel_flags: Mutex::new(HashMap::new()),
+            pause_flags: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Requests pause of an in-flight upload identified by `task_id`.
+    pub fn pause_transfer(&self, task_id: &str) {
+        if let Ok(flags) = self.pause_flags.lock() {
+            if let Some(flag) = flags.get(task_id) {
+                flag.store(true, Ordering::SeqCst);
+            }
         }
     }
 
@@ -76,11 +100,34 @@ impl GrammersGateway {
         caption: Option<&str>,
         on_progress: ProgressCallback,
     ) -> Result<UploadedFile, DriveError> {
-        let cancel_flag = self.register_cancel_flag(&task.id);
+        self.upload_file_resumable(task, source, caption, None, on_progress)
+            .await
+    }
+
+    /// Streams a file with parallel pipelined 512 KiB parts and optional resumable checkpointing.
+    pub async fn upload_file_resumable(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        checkpoint: Option<UploadCheckpoint>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        let cancel_flag = self.register_flag(&self.cancel_flags, &task.id);
+        let pause_flag = self.register_flag(&self.pause_flags, &task.id);
         let result = self
-            .upload_file_inner(task, source, caption, on_progress, &cancel_flag)
+            .upload_file_inner(
+                task,
+                source,
+                caption,
+                checkpoint,
+                on_progress,
+                &cancel_flag,
+                &pause_flag,
+            )
             .await;
-        self.clear_cancel_flag(&task.id);
+        self.clear_flag(&self.cancel_flags, &task.id);
+        self.clear_flag(&self.pause_flags, &task.id);
         result
     }
 
@@ -208,12 +255,14 @@ impl GrammersGateway {
         task: &TransferTask,
         source: &StorageSource,
         caption: Option<&str>,
+        checkpoint: Option<UploadCheckpoint>,
         on_progress: ProgressCallback,
         cancel_flag: &AtomicBool,
+        pause_flag: &AtomicBool,
     ) -> Result<UploadedFile, DriveError> {
         let path = Path::new(&task.local_path);
-        let mut file = tokio::fs::File::open(path).await?;
-        let size_bytes = file.metadata().await?.len();
+        let metadata = tokio::fs::metadata(path).await?;
+        let size_bytes = metadata.len();
         if size_bytes == 0 {
             return Err(DriveError::InvalidInput(
                 "cannot upload empty file to Telegram".into(),
@@ -224,8 +273,6 @@ impl GrammersGateway {
         let total_parts_u64 = size_bytes.div_ceil(UPLOAD_CHUNK_SIZE as u64);
         let total_parts = i32::try_from(total_parts_u64)
             .map_err(|_| DriveError::InvalidInput("file exceeds maximum Telegram part count".into()))?;
-
-        let file_id: i64 = rand::random();
         let is_big = size_bytes > BIG_FILE_THRESHOLD;
         let file_name = if task.file_name.trim().is_empty() {
             path.file_name()
@@ -236,102 +283,240 @@ impl GrammersGateway {
             task.file_name.clone()
         };
 
-        let mut buffer = vec![0u8; UPLOAD_CHUNK_SIZE];
-        let mut md5_ctx = md5::Context::new();
-        let mut part_index: i32 = 0;
-        let mut uploaded_bytes: u64 = 0;
+        // Pre-compute MD5 for small files (<= 10 MiB) using a bounded 512 KiB streaming buffer
+        // so parallel/resumed uploads always produce an exact MD5 checksum.
+        let md5_checksum = if is_big {
+            String::new()
+        } else {
+            let path_buf = path.to_path_buf();
+            tokio::task::spawn_blocking(move || -> Result<String, DriveError> {
+                use std::io::Read;
+                let mut f = std::fs::File::open(&path_buf)?;
+                let mut ctx = md5::Context::new();
+                let mut buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    ctx.consume(&buf[..n]);
+                }
+                Ok(format!("{:x}", ctx.finalize()))
+            })
+            .await
+            .map_err(|e| DriveError::Internal(format!("md5 task failed: {e}")))??
+        };
 
-        loop {
+        let mut use_checkpoint = true;
+        for finalize_attempt in 0..2 {
+            let (file_id, mut completed_set): (i64, HashSet<i32>) = if use_checkpoint {
+                if let Some(ref ckpt) = checkpoint {
+                    let fid = ckpt.initial_file_id.unwrap_or_else(rand::random);
+                    let set = ckpt
+                        .completed_parts
+                        .iter()
+                        .copied()
+                        .filter(|p| *p >= 0 && *p < total_parts)
+                        .collect();
+                    (fid, set)
+                } else {
+                    (rand::random(), HashSet::new())
+                }
+            } else {
+                (rand::random(), HashSet::new())
+            };
+
+            let mut uploaded_bytes: u64 = completed_set
+                .iter()
+                .map(|&p| part_byte_len(p, size_bytes))
+                .sum();
+            if uploaded_bytes > 0 {
+                on_progress(uploaded_bytes);
+            }
+
+            let pending_parts: Vec<i32> = (0..total_parts)
+                .filter(|p| !completed_set.contains(p))
+                .collect();
+
+            let mut file = tokio::fs::File::open(path).await?;
+            let max_workers = Arc::new(AtomicUsize::new(PARALLEL_TRANSFER_WORKERS));
+            let mut join_set: JoinSet<Result<(i32, u64), DriveError>> = JoinSet::new();
+            let mut next_pending_idx: usize = 0;
+            let mut pause_requested = false;
+            let mut first_err: Option<DriveError> = None;
+
+            loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    join_set.abort_all();
+                    return Err(DriveError::TransferCancelled);
+                }
+                if pause_flag.load(Ordering::SeqCst)
+                    || checkpoint.as_ref().is_some_and(|c| (c.should_pause)())
+                {
+                    pause_requested = true;
+                }
+
+                let target_workers = max_workers.load(Ordering::SeqCst).max(1);
+                while !pause_requested
+                    && first_err.is_none()
+                    && next_pending_idx < pending_parts.len()
+                    && join_set.len() < target_workers
+                {
+                    let part_idx = pending_parts[next_pending_idx];
+                    next_pending_idx += 1;
+                    let byte_offset = (part_idx as u64) * (UPLOAD_CHUNK_SIZE as u64);
+                    let want = part_byte_len(part_idx, size_bytes) as usize;
+                    file.seek(SeekFrom::Start(byte_offset)).await?;
+                    let mut buf = vec![0u8; want];
+                    let read_len = read_chunk_exact_or_eof(&mut file, &mut buf).await?;
+                    if read_len == 0 {
+                        continue;
+                    }
+                    buf.truncate(read_len);
+
+                    let tg_clone = Arc::clone(&self.tg);
+                    let workers_clone = Arc::clone(&max_workers);
+                    join_set.spawn(async move {
+                        let stored = if is_big {
+                            tg_clone
+                                .client()
+                                .invoke(&tl::functions::upload::SaveBigFilePart {
+                                    file_id,
+                                    file_part: part_idx,
+                                    file_total_parts: total_parts,
+                                    bytes: buf,
+                                })
+                                .await
+                        } else {
+                            tg_clone
+                                .client()
+                                .invoke(&tl::functions::upload::SaveFilePart {
+                                    file_id,
+                                    file_part: part_idx,
+                                    bytes: buf,
+                                })
+                                .await
+                        };
+                        match stored {
+                            Ok(true) => Ok((part_idx, read_len as u64)),
+                            Ok(false) => Err(DriveError::Network(
+                                "Telegram rejected uploaded file part".into(),
+                            )),
+                            Err(e) => {
+                                let mapped = map_invocation_error(&e);
+                                if matches!(mapped, DriveError::FloodWait { .. }) {
+                                    workers_clone.store(THROTTLED_TRANSFER_WORKERS, Ordering::SeqCst);
+                                }
+                                Err(mapped)
+                            }
+                        }
+                    });
+                }
+
+                if join_set.is_empty() {
+                    break;
+                }
+
+                match join_set.join_next().await {
+                    Some(Ok(Ok((done_part, done_len)))) => {
+                        completed_set.insert(done_part);
+                        uploaded_bytes = uploaded_bytes.saturating_add(done_len);
+                        on_progress(uploaded_bytes.min(size_bytes));
+                        if let Some(ref ckpt) = checkpoint {
+                            let mut parts_vec: Vec<i32> = completed_set.iter().copied().collect();
+                            parts_vec.sort_unstable();
+                            let next_idx = (0..total_parts)
+                                .find(|p| !completed_set.contains(p))
+                                .unwrap_or(total_parts);
+                            (ckpt.on_part_saved)(
+                                file_id,
+                                &parts_vec,
+                                next_idx,
+                                uploaded_bytes.min(size_bytes),
+                            );
+                        }
+                    }
+                    Some(Ok(Err(err))) => {
+                        if first_err.is_none() {
+                            first_err = Some(err);
+                        }
+                    }
+                    Some(Err(join_err)) => {
+                        if first_err.is_none() && !join_err.is_cancelled() {
+                            first_err = Some(DriveError::Internal(format!(
+                                "upload worker failed: {join_err}"
+                            )));
+                        }
+                    }
+                    None => break,
+                }
+            }
+
             if cancel_flag.load(Ordering::SeqCst) {
                 return Err(DriveError::TransferCancelled);
             }
-
-            let read_len = read_chunk_exact_or_eof(&mut file, &mut buffer).await?;
-            if read_len == 0 {
-                break;
+            if pause_requested {
+                return Err(DriveError::TransferPaused);
             }
-            let chunk = buffer[..read_len].to_vec();
+            if let Some(err) = first_err {
+                return Err(err);
+            }
 
-            let stored = if is_big {
-                self.tg
-                    .client()
-                    .invoke(&tl::functions::upload::SaveBigFilePart {
-                        file_id,
-                        file_part: part_index,
-                        file_total_parts: total_parts,
-                        bytes: chunk,
-                    })
-                    .await
-                    .map_err(|e| map_invocation_error(&e))?
+            let raw_input_file: tl::enums::InputFile = if is_big {
+                tl::types::InputFileBig {
+                    id: file_id,
+                    parts: total_parts,
+                    name: file_name.clone(),
+                }
+                .into()
             } else {
-                md5_ctx.consume(&chunk);
-                self.tg
-                    .client()
-                    .invoke(&tl::functions::upload::SaveFilePart {
-                        file_id,
-                        file_part: part_index,
-                        bytes: chunk,
-                    })
-                    .await
-                    .map_err(|e| map_invocation_error(&e))?
+                tl::types::InputFile {
+                    id: file_id,
+                    parts: total_parts,
+                    name: file_name.clone(),
+                    md5_checksum: md5_checksum.clone(),
+                }
+                .into()
             };
 
-            if !stored {
-                return Err(DriveError::Network(
-                    "Telegram rejected uploaded file part".into(),
-                ));
+            let mut msg = InputMessage::new().file(Uploaded::from_raw(raw_input_file));
+            if let Some(text) = caption.filter(|s| !s.is_empty()) {
+                msg = msg.text(text);
+            }
+            if let StorageSource::SupergroupTopic { topic_id, .. } = source {
+                msg = msg.reply_to(Some(*topic_id));
             }
 
-            part_index = part_index
-                .checked_add(1)
-                .ok_or_else(|| DriveError::Internal("upload part index overflow".into()))?;
-            uploaded_bytes = uploaded_bytes.saturating_add(read_len as u64);
-            on_progress(uploaded_bytes);
-        }
-
-        if cancel_flag.load(Ordering::SeqCst) {
-            return Err(DriveError::TransferCancelled);
-        }
-
-        let raw_input_file: tl::enums::InputFile = if is_big {
-            tl::types::InputFileBig {
-                id: file_id,
-                parts: part_index,
-                name: file_name,
+            match self.tg.client().send_message(peer, msg).await {
+                Ok(sent) => {
+                    let unique_id = sent.media().and_then(media_unique_id);
+                    return Ok(UploadedFile {
+                        telegram_chat_id: source_chat_id(source),
+                        telegram_message_id: i64::from(sent.id()),
+                        telegram_file_unique_id: unique_id,
+                        size_bytes,
+                    });
+                }
+                Err(err) => {
+                    let is_expired_parts = matches!(
+                        &err,
+                        grammers_mtsender::InvocationError::Rpc(rpc)
+                            if rpc.name.contains("FILE_PART") || rpc.name.contains("MD5_CHECKSUM")
+                    );
+                    if is_expired_parts && finalize_attempt == 0 && use_checkpoint {
+                        // Telegram temp file_id likely expired (~24h): reset checkpoint and upload fresh.
+                        use_checkpoint = false;
+                        if let Some(ref ckpt) = checkpoint {
+                            (ckpt.on_reset)();
+                        }
+                        continue;
+                    }
+                    return Err(map_invocation_error(&err));
+                }
             }
-            .into()
-        } else {
-            tl::types::InputFile {
-                id: file_id,
-                parts: part_index,
-                name: file_name,
-                md5_checksum: format!("{:x}", md5_ctx.finalize()),
-            }
-            .into()
-        };
-
-        let mut msg = InputMessage::new().file(Uploaded::from_raw(raw_input_file));
-        if let Some(text) = caption.filter(|s| !s.is_empty()) {
-            msg = msg.text(text);
-        }
-        if let StorageSource::SupergroupTopic { topic_id, .. } = source {
-            msg = msg.reply_to(Some(*topic_id));
         }
 
-        let sent = self
-            .tg
-            .client()
-            .send_message(peer, msg)
-            .await
-            .map_err(|e| map_invocation_error(&e))?;
-
-        let unique_id = sent.media().and_then(media_unique_id);
-        Ok(UploadedFile {
-            telegram_chat_id: source_chat_id(source),
-            telegram_message_id: i64::from(sent.id()),
-            telegram_file_unique_id: unique_id,
-            size_bytes: uploaded_bytes,
-        })
+        Err(DriveError::Network("upload failed after retrying expired parts".into()))
     }
 
     async fn resolve_source_peer(&self, source: &StorageSource) -> Result<PeerRef, DriveError> {
@@ -474,16 +659,20 @@ impl GrammersGateway {
         Ok(())
     }
 
-    fn register_cancel_flag(&self, task_id: &str) -> Arc<AtomicBool> {
+    fn register_flag(
+        &self,
+        map: &Mutex<HashMap<String, Arc<AtomicBool>>>,
+        task_id: &str,
+    ) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        if let Ok(mut flags) = self.cancel_flags.lock() {
+        if let Ok(mut flags) = map.lock() {
             flags.insert(task_id.to_string(), Arc::clone(&flag));
         }
         flag
     }
 
-    fn clear_cancel_flag(&self, task_id: &str) {
-        if let Ok(mut flags) = self.cancel_flags.lock() {
+    fn clear_flag(&self, map: &Mutex<HashMap<String, Arc<AtomicBool>>>, task_id: &str) {
+        if let Ok(mut flags) = map.lock() {
             flags.remove(task_id);
         }
     }
@@ -507,63 +696,73 @@ impl GrammersGateway {
             return Ok(Vec::new());
         }
 
-        let capacity = usize::try_from(limit).unwrap_or(0);
-        let mut out = Vec::with_capacity(capacity);
+        // Fast-path single request without spawning JoinSet overhead.
+        if requests.len() == 1 {
+            let req = &requests[0];
+            let chunk = self
+                .fetch_single_get_file(location, initial_dc, req.offset, req.limit)
+                .await?;
+            if chunk.len() <= req.trim_start {
+                return Ok(Vec::new());
+            }
+            let slice_end = chunk.len().min(req.trim_start.saturating_add(req.take_len));
+            return Ok(chunk[req.trim_start..slice_end].to_vec());
+        }
 
-        for req in requests {
-            let mut dc = initial_dc;
-            let request = tl::functions::upload::GetFile {
-                precise: true,
-                cdn_supported: false,
-                location: location.clone(),
-                offset: i64::try_from(req.offset)
-                    .map_err(|_| FetchError::Drive(DriveError::InvalidInput("offset exceeds i64::MAX".into())))?,
-                limit: i32::try_from(req.limit)
-                    .map_err(|_| FetchError::Drive(DriveError::InvalidInput("limit exceeds i32::MAX".into())))?,
-            };
+        // Ensure auth is imported once before fanning out concurrent DC requests.
+        let mut results: Vec<Option<Vec<u8>>> = vec![None; requests.len()];
+        let mut join_set: JoinSet<(usize, Result<Vec<u8>, FetchError>)> = JoinSet::new();
+        let mut next_idx: usize = 0;
+        let max_workers = PARALLEL_TRANSFER_WORKERS.min(requests.len());
 
-            let mut migrated_once = false;
-            let mut authed_once = false;
-            let chunk = loop {
-                match self.tg.client().invoke_in_dc(dc, &request).await {
-                    Ok(tl::enums::upload::File::File(f)) => break f.bytes,
-                    Ok(tl::enums::upload::File::CdnRedirect(_)) => {
-                        return Err(FetchError::Drive(DriveError::Network(
-                            "unexpected CDN redirect while downloading file".into(),
-                        )));
-                    }
-                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
-                        if err.code == FILE_MIGRATE_CODE && !migrated_once =>
-                    {
-                        if let Some(new_dc) = err.value {
-                            dc = new_dc as i32;
-                            migrated_once = true;
-                            continue;
-                        }
-                        return Err(FetchError::Drive(map_invocation_error(
-                            &grammers_mtsender::InvocationError::Rpc(err.clone()),
-                        )));
-                    }
-                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
-                        if err.name == "AUTH_KEY_UNREGISTERED" && !authed_once =>
-                    {
-                        authed_once = true;
-                        if let Err(e) = self.copy_auth_to_dc(dc).await {
+        loop {
+            while next_idx < requests.len() && join_set.len() < max_workers {
+                let idx = next_idx;
+                next_idx += 1;
+                let req = requests[idx];
+                let tg = Arc::clone(&self.tg);
+                let loc = location.clone();
+                let mut dc = initial_dc;
+                join_set.spawn(async move {
+                    let res = fetch_single_get_file_static(&tg, loc, &mut dc, req.offset, req.limit).await;
+                    (idx, res)
+                });
+            }
+
+            if join_set.is_empty() {
+                break;
+            }
+
+            match join_set.join_next().await {
+                Some(Ok((idx, Ok(chunk)))) => {
+                    results[idx] = Some(chunk);
+                }
+                Some(Ok((_, Err(err)))) => {
+                    join_set.abort_all();
+                    // Handle cross-DC auth export once if needed.
+                    if matches!(&err, FetchError::Drive(DriveError::AuthRequired)) {
+                        if let Err(e) = self.copy_auth_to_dc(initial_dc).await {
                             return Err(FetchError::Drive(e));
                         }
-                        continue;
                     }
-                    Err(grammers_mtsender::InvocationError::Rpc(ref err))
-                        if err.name.starts_with("FILE_REFERENCE_") =>
-                    {
-                        return Err(FetchError::FileReferenceExpired(map_invocation_error(
-                            &grammers_mtsender::InvocationError::Rpc(err.clone()),
-                        )));
-                    }
-                    Err(err) => return Err(FetchError::Drive(map_invocation_error(&err))),
+                    return Err(err);
                 }
-            };
+                Some(Err(join_err)) => {
+                    join_set.abort_all();
+                    return Err(FetchError::Drive(DriveError::Internal(format!(
+                        "download worker failed: {join_err}"
+                    ))));
+                }
+                None => break,
+            }
+        }
 
+        let capacity = usize::try_from(limit).unwrap_or(0);
+        let mut out = Vec::with_capacity(capacity);
+        for (idx, req) in requests.iter().enumerate() {
+            let Some(chunk) = results[idx].take() else {
+                break;
+            };
             if chunk.len() <= req.trim_start {
                 break;
             }
@@ -571,13 +770,37 @@ impl GrammersGateway {
             let slice_end = chunk.len().min(max_end);
             let copied = slice_end - req.trim_start;
             out.extend_from_slice(&chunk[req.trim_start..slice_end]);
-
             if copied < req.take_len || (chunk.len() as u64) < req.limit {
                 break;
             }
         }
 
         Ok(out)
+    }
+
+    async fn fetch_single_get_file(
+        &self,
+        location: tl::enums::InputFileLocation,
+        initial_dc: i32,
+        req_offset: u64,
+        req_limit: u64,
+    ) -> Result<Vec<u8>, FetchError> {
+        let mut dc = initial_dc;
+        let mut authed_once = false;
+        loop {
+            match fetch_single_get_file_static(&self.tg, location.clone(), &mut dc, req_offset, req_limit).await {
+                Ok(bytes) => return Ok(bytes),
+                Err(FetchError::AuthMissingInDc(target_dc)) if !authed_once => {
+                    authed_once = true;
+                    if let Err(e) = self.copy_auth_to_dc(target_dc).await {
+                        return Err(FetchError::Drive(e));
+                    }
+                    dc = target_dc;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     async fn fetch_message_media_raw(
@@ -621,7 +844,74 @@ impl GrammersGateway {
 
 enum FetchError {
     FileReferenceExpired(DriveError),
+    AuthMissingInDc(i32),
     Drive(DriveError),
+}
+
+async fn fetch_single_get_file_static(
+    tg: &TelegramClient,
+    location: tl::enums::InputFileLocation,
+    dc: &mut i32,
+    req_offset: u64,
+    req_limit: u64,
+) -> Result<Vec<u8>, FetchError> {
+    let request = tl::functions::upload::GetFile {
+        precise: true,
+        cdn_supported: false,
+        location,
+        offset: i64::try_from(req_offset).map_err(|_| {
+            FetchError::Drive(DriveError::InvalidInput("offset exceeds i64::MAX".into()))
+        })?,
+        limit: i32::try_from(req_limit).map_err(|_| {
+            FetchError::Drive(DriveError::InvalidInput("limit exceeds i32::MAX".into()))
+        })?,
+    };
+
+    let mut migrated_once = false;
+    loop {
+        match tg.client().invoke_in_dc(*dc, &request).await {
+            Ok(tl::enums::upload::File::File(f)) => return Ok(f.bytes),
+            Ok(tl::enums::upload::File::CdnRedirect(_)) => {
+                return Err(FetchError::Drive(DriveError::Network(
+                    "unexpected CDN redirect while downloading file".into(),
+                )));
+            }
+            Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                if err.code == FILE_MIGRATE_CODE && !migrated_once =>
+            {
+                if let Some(new_dc) = err.value {
+                    *dc = new_dc as i32;
+                    migrated_once = true;
+                    continue;
+                }
+                return Err(FetchError::Drive(map_invocation_error(
+                    &grammers_mtsender::InvocationError::Rpc(err.clone()),
+                )));
+            }
+            Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                if err.name == "AUTH_KEY_UNREGISTERED" =>
+            {
+                return Err(FetchError::AuthMissingInDc(*dc));
+            }
+            Err(grammers_mtsender::InvocationError::Rpc(ref err))
+                if err.name.starts_with("FILE_REFERENCE_") =>
+            {
+                return Err(FetchError::FileReferenceExpired(map_invocation_error(
+                    &grammers_mtsender::InvocationError::Rpc(err.clone()),
+                )));
+            }
+            Err(err) => return Err(FetchError::Drive(map_invocation_error(&err))),
+        }
+    }
+}
+
+fn part_byte_len(part_idx: i32, total_size: u64) -> u64 {
+    let start = (part_idx as u64).saturating_mul(UPLOAD_CHUNK_SIZE as u64);
+    if start >= total_size {
+        0
+    } else {
+        (total_size - start).min(UPLOAD_CHUNK_SIZE as u64)
+    }
 }
 
 #[async_trait]
@@ -644,6 +934,29 @@ impl TelegramGateway for GrammersGateway {
         on_progress: ProgressCallback,
     ) -> Result<UploadedFile, DriveError> {
         GrammersGateway::upload_file_with_caption(self, task, source, caption, on_progress).await
+    }
+
+    async fn upload_file_resumable(
+        &self,
+        task: &TransferTask,
+        source: &StorageSource,
+        caption: Option<&str>,
+        checkpoint: Option<UploadCheckpoint>,
+        on_progress: ProgressCallback,
+    ) -> Result<UploadedFile, DriveError> {
+        GrammersGateway::upload_file_resumable(
+            self,
+            task,
+            source,
+            caption,
+            checkpoint,
+            on_progress,
+        )
+        .await
+    }
+
+    fn pause_transfer(&self, task_id: &str) {
+        GrammersGateway::pause_transfer(self, task_id);
     }
 
     fn cancel_transfer(&self, task_id: &str) {
@@ -671,7 +984,16 @@ impl TelegramGateway for GrammersGateway {
             {
                 Ok(bytes) => return Ok(bytes),
                 Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
+                Err(FetchError::AuthMissingInDc(dc)) if attempt == 0 => {
+                    self.copy_auth_to_dc(dc).await?;
+                    continue;
+                }
                 Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => return Err(e),
+                Err(FetchError::AuthMissingInDc(dc)) => {
+                    return Err(DriveError::Network(format!(
+                        "AUTH_KEY_UNREGISTERED on DC {dc}"
+                    )));
+                }
             }
         }
         Err(DriveError::Network("file reference expired".into()))
@@ -697,7 +1019,7 @@ impl TelegramGateway for GrammersGateway {
                 Err(e) => return Err(e),
             };
 
-            let mut ref_expired = false;
+            let mut retry_outer = false;
             let candidates = select_preview_candidates(&media, max_bytes, thumb_budget, home_dc);
             for candidate in candidates {
                 match candidate {
@@ -721,18 +1043,28 @@ impl TelegramGateway for GrammersGateway {
                                 }
                             }
                             Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => {
-                                ref_expired = true;
+                                retry_outer = true;
+                                break;
+                            }
+                            Err(FetchError::AuthMissingInDc(dc)) if attempt == 0 => {
+                                self.copy_auth_to_dc(dc).await?;
+                                retry_outer = true;
                                 break;
                             }
                             Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => {
                                 return Err(e);
+                            }
+                            Err(FetchError::AuthMissingInDc(dc)) => {
+                                return Err(DriveError::Network(format!(
+                                    "AUTH_KEY_UNREGISTERED on DC {dc}"
+                                )));
                             }
                         }
                     }
                 }
             }
 
-            if ref_expired {
+            if retry_outer {
                 continue;
             }
             return Ok(None);
@@ -836,7 +1168,7 @@ fn source_chat_id(source: &StorageSource) -> i64 {
 }
 
 /// Checks that `bytes` begins with a complete supported image magic signature
-/// (JPEG `FF D8 FF`, PNG `89 50 4E 47`, WebP `RIFF....WEBP`, GIF `GIF8`, or HEIF/HEIC `ftyp`).
+/// (JPEG, PNG, WebP, GIF, HEIC/HEIF, AVIF, BMP, or ICO).
 pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
     if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         return true;
@@ -852,14 +1184,24 @@ pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         let brand = &bytes[8..12];
-        if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
+        if matches!(
+            brand,
+            b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc" | b"hevx" | b"avif" | b"avis"
+        ) {
             return true;
         }
+    }
+    if bytes.len() >= 2 && bytes[0] == b'B' && bytes[1] == b'M' {
+        return true;
+    }
+    if bytes.len() >= 4 && bytes[..4] == [0x00, 0x00, 0x01, 0x00] {
+        return true;
     }
     false
 }
 
 /// Extracts the sent message ID from any `tl::enums::Updates` variant returned by `sendMedia`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn extract_sent_message_id(updates: &tl::enums::Updates) -> Option<i32> {
     match updates {
         tl::enums::Updates::UpdateShortSentMessage(u) => Some(u.id),
@@ -1057,9 +1399,20 @@ pub(crate) fn select_preview_candidates(
                         out.push(PreviewCandidate::Inline(inline));
                     }
                 }
-                let is_image = doc.mime_type.starts_with("image/");
+                let has_image_ext = doc.attributes.iter().any(|attr| {
+                    if let tl::enums::DocumentAttribute::Filename(f) = attr {
+                        let lower = f.file_name.to_ascii_lowercase();
+                        [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp", ".ico"]
+                            .iter()
+                            .any(|ext| lower.ends_with(ext))
+                    } else {
+                        false
+                    }
+                });
+                let is_image = doc.mime_type.starts_with("image/") || has_image_ext;
                 let doc_size = usize::try_from(doc.size).unwrap_or(usize::MAX);
-                if is_image && doc.size > 0 && doc_size <= hard_max_bytes {
+                let doc_ceiling = hard_max_bytes.max(IMAGE_DOC_PREVIEW_CEILING);
+                if is_image && doc.size > 0 && doc_size <= doc_ceiling {
                     out.push(PreviewCandidate::Remote {
                         location: tl::types::InputDocumentFileLocation {
                             id: doc.id,
@@ -1414,10 +1767,32 @@ mod tests {
     }
 
     #[test]
-    fn is_valid_image_bytes_accepts_heic_and_heif_brands() {
+    fn is_valid_image_bytes_accepts_heic_avif_bmp_ico() {
         assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypheic\x00\x00"));
         assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypmif1\x00\x00"));
         assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypheix\x00\x00"));
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftyphevx\x00\x00"));
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypavif\x00\x00"));
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypavis\x00\x00"));
+        assert!(is_valid_image_bytes(b"BM\x36\x00\x00\x00"));
+        assert!(is_valid_image_bytes(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]));
         assert!(!is_valid_image_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00"));
+    }
+
+    #[test]
+    fn part_byte_len_handles_full_and_final_parts() {
+        let total = (UPLOAD_CHUNK_SIZE as u64) * 2 + 123;
+        assert_eq!(part_byte_len(0, total), UPLOAD_CHUNK_SIZE as u64);
+        assert_eq!(part_byte_len(1, total), UPLOAD_CHUNK_SIZE as u64);
+        assert_eq!(part_byte_len(2, total), 123);
+        assert_eq!(part_byte_len(3, total), 0);
+    }
+
+    #[test]
+    fn select_preview_candidates_allows_large_heic_document_without_thumb() {
+        let heic = sample_document_media(404, "image/heic", 6 * 1024 * 1024, 2);
+        let candidates = select_preview_candidates(&heic, 256 * 1024, 512 * 1024, 1);
+        assert_eq!(candidates.len(), 1);
+        assert!(matches!(candidates[0], PreviewCandidate::Remote { target_size, .. } if target_size == 6 * 1024 * 1024));
     }
 }

@@ -852,7 +852,7 @@ private fun VaultFileCardGrid(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = file.name,
+                    text = com.mxxjid.telegramdrive.ui.util.Formatters.cleanDisplayName(file.name),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -919,7 +919,7 @@ private fun VaultFileRow(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = file.name,
+                text = com.mxxjid.telegramdrive.ui.util.Formatters.cleanDisplayName(file.name),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                 color = colors.textPrimary,
                 maxLines = 1,
@@ -992,7 +992,7 @@ private fun VaultFileDetailsSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = file.name,
+                        text = com.mxxjid.telegramdrive.ui.util.Formatters.cleanDisplayName(file.name),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         maxLines = 2,

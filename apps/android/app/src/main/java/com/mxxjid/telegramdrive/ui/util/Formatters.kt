@@ -40,6 +40,15 @@ object Formatters {
         }
     }
 
+    private val UUID_PREFIX_REGEX = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[_-]+",
+    )
+
+    fun cleanDisplayName(rawName: String): String {
+        val cleaned = UUID_PREFIX_REGEX.replace(rawName.trim(), "")
+        return cleaned.ifBlank { rawName }
+    }
+
     fun formatShortDate(epochSec: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
         if (epochSec <= 0L) return ""
         val date = Instant.ofEpochSecond(epochSec).atZone(zoneId).toLocalDate()

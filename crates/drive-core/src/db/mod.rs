@@ -341,7 +341,7 @@ impl Database {
             None => {
                 let sql = format!(
                     "SELECT {FILE_COLUMNS} FROM files
-                     WHERE folder_id IS NULL
+                     WHERE folder_id IS NULL AND is_encrypted = 0
                      ORDER BY {order_col} {order_dir}, id ASC
                      LIMIT ?1 OFFSET ?2"
                 );
@@ -352,7 +352,7 @@ impl Database {
             Some(fid) => {
                 let sql = format!(
                     "SELECT {FILE_COLUMNS} FROM files
-                     WHERE folder_id = ?1
+                     WHERE folder_id = ?1 AND is_encrypted = 0
                      ORDER BY {order_col} {order_dir}, id ASC
                      LIMIT ?2 OFFSET ?3"
                 );
@@ -370,7 +370,7 @@ impl Database {
         Ok(changed > 0)
     }
 
-    /// Searches indexed files using FTS5 prefix matching with safe query escaping.
+    /// Searches indexed non-encrypted Drive files using FTS5 prefix matching with safe query escaping.
     pub fn search_files(&self, query: &str, limit: usize) -> Result<Vec<FileNode>, DriveError> {
         if limit == 0 {
             return Ok(Vec::new());
@@ -388,7 +388,7 @@ impl Database {
                     f.created_at, f.updated_at
              FROM files_fts
              INNER JOIN files f ON f.rowid = files_fts.rowid
-             WHERE files_fts MATCH ?1
+             WHERE files_fts MATCH ?1 AND f.is_encrypted = 0
              ORDER BY bm25(files_fts), f.updated_at DESC
              LIMIT ?2",
         )?;
@@ -753,6 +753,77 @@ impl Database {
         let conn = self.lock_conn()?;
         let changed = conn.execute("DELETE FROM transfer_queue WHERE id = ?1", params![id])?;
         Ok(changed > 0)
+    }
+
+    /// Reads persisted resumable upload checkpoint (`upload_file_id`, completed part indices, `next_part_index`).
+    pub fn get_upload_resume_state(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(i64, Vec<i32>, i32)>, DriveError> {
+        let conn = self.lock_conn()?;
+        let row: Option<(Option<i64>, Option<String>, i64)> = conn
+            .query_row(
+                "SELECT upload_file_id, uploaded_parts_json, next_part_index
+                 FROM transfer_queue WHERE id = ?1",
+                params![task_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((Some(file_id), parts_json, next_part)) = row else {
+            return Ok(None);
+        };
+        let parts: Vec<i32> = parts_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Vec<i32>>(s).ok())
+            .unwrap_or_default();
+        Ok(Some((file_id, parts, i32::try_from(next_part).unwrap_or(0))))
+    }
+
+    /// Persists resumable upload checkpoint for a queued/running/paused upload task.
+    pub fn save_upload_resume_state(
+        &self,
+        task_id: &str,
+        upload_file_id: i64,
+        uploaded_parts: &[i32],
+        next_part_index: i32,
+        transferred_bytes: u64,
+    ) -> Result<(), DriveError> {
+        let parts_json = serde_json::to_string(uploaded_parts)?;
+        let transferred_i64 = u64_to_i64(transferred_bytes, "transferred_bytes")?;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE transfer_queue
+             SET upload_file_id = ?2,
+                 uploaded_parts_json = ?3,
+                 next_part_index = ?4,
+                 transferred_bytes = ?5,
+                 updated_at = ?6
+             WHERE id = ?1",
+            params![
+                task_id,
+                upload_file_id,
+                parts_json,
+                i64::from(next_part_index),
+                transferred_i64,
+                current_timestamp_secs(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Clears persisted upload resume checkpoint (e.g., after completion or Telegram part expiration).
+    pub fn clear_upload_resume_state(&self, task_id: &str) -> Result<(), DriveError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE transfer_queue
+             SET upload_file_id = NULL,
+                 uploaded_parts_json = NULL,
+                 next_part_index = 0,
+                 updated_at = ?2
+             WHERE id = ?1",
+            params![task_id, current_timestamp_secs()],
+        )?;
+        Ok(())
     }
 
     /// Lists all files inside a folder with configurable sort field and order.

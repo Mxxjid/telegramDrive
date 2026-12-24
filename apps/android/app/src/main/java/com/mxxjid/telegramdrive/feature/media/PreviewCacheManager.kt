@@ -1,6 +1,12 @@
 package com.mxxjid.telegramdrive.feature.media
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 /**
@@ -101,7 +107,9 @@ class PreviewCacheManager(
 
     companion object {
         const val DEFAULT_MAX_CACHE_BYTES: Long = 64L * 1024L * 1024L
+        const val THUMB_MAX_DIMENSION_PX: Int = 480
         private const val HEX_CHARS = "0123456789abcdef"
+        private val HEIF_AVIF_BRANDS = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif", "avis")
 
         fun isValidImageBytes(bytes: ByteArray): Boolean {
             if (bytes.size >= 3 &&
@@ -152,13 +160,90 @@ class PreviewCacheManager(
                 bytes[7] == 'p'.code.toByte()
             ) {
                 val brand = String(bytes, 8, 4, Charsets.US_ASCII)
-                if (brand in HEIF_BRANDS) {
+                if (brand in HEIF_AVIF_BRANDS) {
                     return true
                 }
+            }
+            if (bytes.size >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) {
+                return true
+            }
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x00.toByte() &&
+                bytes[1] == 0x00.toByte() &&
+                bytes[2] == 0x01.toByte() &&
+                bytes[3] == 0x00.toByte()
+            ) {
+                return true
             }
             return false
         }
 
-        private val HEIF_BRANDS = setOf("heic", "heix", "mif1", "msf1", "hevc")
+        fun isHeifOrAvif(bytes: ByteArray): Boolean {
+            if (bytes.size < 12) return false
+            if (bytes[4] != 'f'.code.toByte() || bytes[5] != 't'.code.toByte() ||
+                bytes[6] != 'y'.code.toByte() || bytes[7] != 'p'.code.toByte()
+            ) return false
+            return String(bytes, 8, 4, Charsets.US_ASCII) in HEIF_AVIF_BRANDS
+        }
+
+        /**
+         * Decodes JPEG, PNG, WebP, GIF, BMP, ICO, HEIC/HEIF (API 28+), and AVIF (API 31+)
+         * safely downsampled so the largest dimension never exceeds [maxDimension].
+         */
+        fun decodeImageBytes(bytes: ByteArray, maxDimension: Int): Bitmap? {
+            if (bytes.isEmpty()) return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val decoded = runCatching {
+                    val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val w = info.size.width
+                        val h = info.size.height
+                        if (w > maxDimension || h > maxDimension) {
+                            val scale = maxDimension.toFloat() / maxOf(w, h).toFloat()
+                            val tw = (w * scale).toInt().coerceAtLeast(1)
+                            val th = (h * scale).toInt().coerceAtLeast(1)
+                            decoder.setTargetSize(tw, th)
+                        }
+                    }
+                }.getOrNull()
+                if (decoded != null) return decoded
+            }
+            // Fallback for API 26-27 or unusual formats.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        }
+
+        /**
+         * Downsamples large or HEIC/AVIF/PNG preview payloads into a crisp ~480px JPEG thumbnail
+         * so scrolling grids stays instantaneous with minimal disk/RAM usage.
+         */
+        fun downsampleToThumbnailJpeg(
+            bytes: ByteArray,
+            maxDimension: Int = THUMB_MAX_DIMENSION_PX,
+            quality: Int = 86,
+        ): ByteArray? {
+            val bitmap = decodeImageBytes(bytes, maxDimension) ?: return null
+            return try {
+                ByteArrayOutputStream().use { out ->
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                        out.toByteArray()
+                    } else {
+                        null
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
     }
 }
