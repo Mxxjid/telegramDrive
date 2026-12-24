@@ -181,7 +181,7 @@ fun FloatingNavBar(
                                         },
                                 )
                                 if (tab == DriveTab.Transfers) {
-                                    AnimatedVisibility(
+                                    androidx.compose.animation.AnimatedVisibility(
                                         visible = activeTransferCount > 0,
                                         enter = fadeIn() + scaleIn(initialScale = 0.5f),
                                         exit = fadeOut() + scaleOut(targetScale = 0.5f),
