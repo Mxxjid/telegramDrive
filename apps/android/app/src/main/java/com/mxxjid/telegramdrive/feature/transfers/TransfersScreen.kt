@@ -131,6 +131,16 @@ fun TransfersTabScreen(
                     completed.isNotEmpty() -> "${completed.size} completed · ${transfers.size} total"
                     else -> "Max 2↑ / 3↓ concurrent streams"
                 }
+                val summaryIcon = when {
+                    active.isNotEmpty() -> Icons.Rounded.SwapVert
+                    failed.isNotEmpty() -> Icons.Rounded.ErrorOutline
+                    else -> Icons.Rounded.CheckCircle
+                }
+                val summaryTint = when {
+                    active.isNotEmpty() -> colors.accent
+                    failed.isNotEmpty() -> colors.error
+                    else -> colors.success
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,16 +154,13 @@ fun TransfersTabScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(
-                                (if (active.isNotEmpty()) colors.accent else colors.success)
-                                    .copy(alpha = if (colors.isLight) 0.12f else 0.15f),
-                            ),
+                            .background(summaryTint.copy(alpha = if (colors.isLight) 0.12f else 0.15f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (active.isNotEmpty()) Icons.Rounded.SwapVert else Icons.Rounded.CheckCircle,
+                            imageVector = summaryIcon,
                             contentDescription = null,
-                            tint = if (active.isNotEmpty()) colors.accent else colors.success,
+                            tint = summaryTint,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -409,7 +416,13 @@ private fun TransferRowCard(
                         "FLOOD_WAIT · retry in ${Formatters.formatDuration(remaining)}"
                     }
                     TransferState.Completed -> {
-                        item.savedLocation?.let { "Saved to $it" } ?: Formatters.formatBytes(item.totalBytes)
+                        val sizeText = Formatters.formatBytes(item.totalBytes)
+                        if (item.direction == TransferDir.Upload) {
+                            "Uploaded · $sizeText"
+                        } else {
+                            item.savedLocation?.let { "Downloaded · $sizeText · $it" }
+                                ?: "Downloaded · $sizeText"
+                        }
                     }
                     TransferState.Paused -> "Paused · ${Formatters.formatBytes(item.transferredBytes)} / ${Formatters.formatBytes(item.totalBytes)}"
                     TransferState.Failed -> item.errorDetail ?: "Failed"

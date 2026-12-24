@@ -145,7 +145,20 @@ class PreviewCacheManager(
             ) {
                 return true
             }
+            if (bytes.size >= 12 &&
+                bytes[4] == 'f'.code.toByte() &&
+                bytes[5] == 't'.code.toByte() &&
+                bytes[6] == 'y'.code.toByte() &&
+                bytes[7] == 'p'.code.toByte()
+            ) {
+                val brand = String(bytes, 8, 4, Charsets.US_ASCII)
+                if (brand in HEIF_BRANDS) {
+                    return true
+                }
+            }
             return false
         }
+
+        private val HEIF_BRANDS = setOf("heic", "heix", "mif1", "msf1", "hevc")
     }
 }

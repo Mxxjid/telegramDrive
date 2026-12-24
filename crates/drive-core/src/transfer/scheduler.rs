@@ -1355,6 +1355,13 @@ fn detect_mime_type(file_name: &str, local_path: &Path) -> String {
             if slice.len() >= 4 && &slice[0..4] == b"%PDF" {
                 return "application/pdf".to_string();
             }
+            if slice.len() >= 12 && &slice[4..8] == b"ftyp" {
+                let brand = &slice[8..12];
+                if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
+                    return "image/heic".to_string();
+                }
+                return "video/mp4".to_string();
+            }
             if slice.len() >= 8 && &slice[4..8] == b"ftyp" {
                 return "video/mp4".to_string();
             }
@@ -1383,6 +1390,7 @@ fn guess_mime_type(file_name: &str) -> String {
         "png" => "image/png",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "heic" | "heif" => "image/heic",
         "pdf" => "application/pdf",
         "zip" => "application/zip",
         "rar" => "application/vnd.rar",

@@ -293,6 +293,9 @@ class TransferCoordinator(
                     if (status == TransferState.Completed && current != null) {
                         if (current.direction == TransferDir.Upload) {
                             cleanupTempFileIfStaged(current.localPath)
+                            if (_lastNotice.value?.contains(current.fileName) == true) {
+                                _lastNotice.value = null
+                            }
                         } else if (current.direction == TransferDir.Download) {
                             val meta = downloadMeta.remove(id)
                             val name = meta?.first ?: current.fileName
@@ -310,8 +313,13 @@ class TransferCoordinator(
                                 _lastNotice.value = "Export failed: ${err.message}"
                             }
                         }
-                    } else if (status == TransferState.Cancelled && current != null) {
-                        cleanupTempFileIfStaged(current.localPath)
+                    } else if ((status == TransferState.Failed || status == TransferState.Cancelled) && current != null) {
+                        if (status == TransferState.Cancelled) {
+                            cleanupTempFileIfStaged(current.localPath)
+                        }
+                        if (_lastNotice.value == "Downloading ${current.fileName}") {
+                            _lastNotice.value = null
+                        }
                     }
                     refreshFromDb()
                 }

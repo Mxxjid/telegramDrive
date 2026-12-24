@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use grammers_client::media::{Downloadable, Media, PhotoSize, Uploaded};
+use grammers_client::media::{Media, Uploaded};
 use grammers_client::message::InputMessage;
 use grammers_client::peer::Peer;
 use grammers_session::Session;
@@ -42,6 +42,7 @@ pub struct DriveChannel {
 pub struct GrammersGateway {
     tg: Arc<TelegramClient>,
     peer_cache: AsyncMutex<HashMap<i64, PeerRef>>,
+    channel_hashes: AsyncMutex<HashMap<i64, i64>>,
     auth_copied_dcs: AsyncMutex<Vec<i32>>,
     cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
@@ -52,6 +53,7 @@ impl GrammersGateway {
         Self {
             tg,
             peer_cache: AsyncMutex::new(HashMap::new()),
+            channel_hashes: AsyncMutex::new(HashMap::new()),
             auth_copied_dcs: AsyncMutex::new(Vec::new()),
             cancel_flags: Mutex::new(HashMap::new()),
         }
@@ -87,6 +89,7 @@ impl GrammersGateway {
         let mut dialogs = self.tg.client().iter_dialogs();
         let mut channels = Vec::new();
         let mut cache = self.peer_cache.lock().await;
+        let mut hashes = self.channel_hashes.lock().await;
 
         while let Some(dialog) = dialogs
             .next()
@@ -97,6 +100,9 @@ impl GrammersGateway {
                 Peer::Channel(ch) => {
                     let chat_id = ch.id().bare_id_unchecked();
                     cache.insert(chat_id, dialog.peer_ref());
+                    if let Some(h) = ch.raw.access_hash {
+                        hashes.insert(chat_id, h);
+                    }
                     if ch.raw.creator || ch.raw.admin_rights.is_some() {
                         channels.push(DriveChannel {
                             chat_id,
@@ -109,6 +115,11 @@ impl GrammersGateway {
                     if g.is_megagroup() {
                         let chat_id = g.id().bare_id_unchecked();
                         cache.insert(chat_id, dialog.peer_ref());
+                        if let tl::enums::Chat::Channel(ref c) = g.raw {
+                            if let Some(h) = c.access_hash {
+                                hashes.insert(chat_id, h);
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -165,6 +176,12 @@ impl GrammersGateway {
 
         let peer_id = PeerId::channel_unchecked(channel.id);
         let auth = channel.access_hash.map(PeerAuth::from_hash);
+        if let Some(access_hash) = channel.access_hash {
+            self.channel_hashes
+                .lock()
+                .await
+                .insert(channel.id, access_hash);
+        }
         if let Some(auth) = auth {
             let peer_ref = PeerRef { id: peer_id, auth };
             self.peer_cache.lock().await.insert(channel.id, peer_ref);
@@ -374,7 +391,47 @@ impl GrammersGateway {
             .await
             .get(&lookup_id)
             .copied()
-            .ok_or_else(|| DriveError::NotFound(format!("Telegram channel not found: {chat_id}")))
+            .ok_or_else(|| {
+                DriveError::NotFound(format!("peer not resolved for Telegram channel {chat_id}"))
+            })
+    }
+
+    async fn resolve_channel_input(&self, chat_id: i64) -> Result<tl::enums::InputChannel, DriveError> {
+        let lookup_id = if chat_id > 0 {
+            chat_id
+        } else {
+            PeerId::from_bot_api_dialog_id(chat_id)
+                .and_then(PeerId::bare_id)
+                .unwrap_or(chat_id)
+        };
+
+        if let Some(access_hash) = self.channel_hashes.lock().await.get(&lookup_id).copied() {
+            return Ok(tl::types::InputChannel {
+                channel_id: lookup_id,
+                access_hash,
+            }
+            .into());
+        }
+
+        // Refresh dialog cache once to recover channel access_hash after reconnect.
+        let _ = self.list_drive_channels().await?;
+        let access_hash = self
+            .channel_hashes
+            .lock()
+            .await
+            .get(&lookup_id)
+            .copied()
+            .ok_or_else(|| {
+                DriveError::NotFound(format!(
+                    "peer not resolved: channel {chat_id} access_hash missing from dialogs"
+                ))
+            })?;
+
+        Ok(tl::types::InputChannel {
+            channel_id: lookup_id,
+            access_hash,
+        }
+        .into())
     }
 
     async fn copy_auth_to_dc(&self, target_dc_id: i32) -> Result<(), DriveError> {
@@ -523,35 +580,42 @@ impl GrammersGateway {
         Ok(out)
     }
 
-    async fn fetch_message_media(
+    async fn fetch_message_media_raw(
         &self,
         chat_id: i64,
         message_id: i64,
-    ) -> Result<Option<(Media, i32)>, DriveError> {
-        let peer = self.resolve_chat_peer(chat_id).await?;
+    ) -> Result<(tl::enums::MessageMedia, i32), DriveError> {
         let msg_id = i32::try_from(message_id)
             .map_err(|_| DriveError::InvalidInput("message_id out of i32 range".into()))?;
+        let input_ids = vec![tl::enums::InputMessage::Id(tl::types::InputMessageId {
+            id: msg_id,
+        })];
 
-        let messages = self
-            .tg
-            .client()
-            .get_messages_by_id(peer, &[msg_id])
-            .await
-            .map_err(|e| map_invocation_error(&e))?;
+        let response = if chat_id == 0 {
+            self.tg
+                .client()
+                .invoke(&tl::functions::messages::GetMessages { id: input_ids })
+                .await
+                .map_err(|e| map_invocation_error(&e))?
+        } else {
+            let channel = self.resolve_channel_input(chat_id).await?;
+            self.tg
+                .client()
+                .invoke(&tl::functions::channels::GetMessages {
+                    channel,
+                    id: input_ids,
+                })
+                .await
+                .map_err(|e| map_invocation_error(&e))?
+        };
 
-        let Some(message) = messages.into_iter().next().flatten() else {
-            return Ok(None);
-        };
-        let Some(media) = message.media() else {
-            return Ok(None);
-        };
         let home_dc = self
             .tg
             .session()
             .home_dc_id()
             .map_err(|e| DriveError::Storage(format!("session error: {e}")))?;
-        let initial_dc = media.dc_id().unwrap_or(home_dc);
-        Ok(Some((media, initial_dc)))
+
+        find_message_media(response, msg_id, chat_id, home_dc)
     }
 }
 
@@ -598,13 +662,8 @@ impl TelegramGateway for GrammersGateway {
         }
 
         for attempt in 0..2 {
-            let (media, initial_dc) = self
-                .fetch_message_media(chat_id, message_id)
-                .await?
-                .ok_or_else(|| DriveError::NotFound(format!("message {message_id} or media not found")))?;
-            let location = media
-                .to_raw_input_location()
-                .ok_or_else(|| DriveError::InvalidInput("message media is not downloadable".into()))?;
+            let (media, home_dc) = self.fetch_message_media_raw(chat_id, message_id).await?;
+            let (location, initial_dc) = resolve_download_location(&media, message_id, home_dc)?;
 
             match self
                 .fetch_location_range(location, initial_dc, offset, limit)
@@ -628,57 +687,32 @@ impl TelegramGateway for GrammersGateway {
             return Ok(None);
         }
 
-        // Allow up to 512 KiB for a real downloadable thumbnail so JPEG footers are never truncated.
+        // Allow up to 512 KiB for a real downloadable thumbnail so JPEG/HEIC footers are never truncated.
         let thumb_budget = max_bytes.max(512 * 1024);
 
         for attempt in 0..2 {
-            let Some((media, initial_dc)) = self.fetch_message_media(chat_id, message_id).await? else {
-                return Ok(None);
+            let (media, home_dc) = match self.fetch_message_media_raw(chat_id, message_id).await {
+                Ok(pair) => pair,
+                Err(DriveError::NotFound(_)) => return Ok(None),
+                Err(e) => return Err(e),
             };
 
-            let thumbs = match &media {
-                Media::Photo(photo) => photo.thumbs(),
-                Media::Document(doc) => doc.thumbs(),
-                _ => Vec::new(),
-            };
-
-            // 1. Prefer real downloadable PhotoSize / PhotoSizeProgressive ("m", "x", "y", "s")
-            //    and skip PhotoStrippedSize completely because it omits standard JPEG tables.
-            if let Some(best_thumb) = select_downloadable_thumb(&thumbs, max_bytes, thumb_budget) {
-                if let Some(location) = best_thumb.to_raw_input_location() {
-                    let target_size = (best_thumb.size() as u64).max(thumb_budget as u64);
-                    match self
-                        .fetch_location_range(location, initial_dc, 0, target_size)
-                        .await
-                    {
-                        Ok(bytes) => {
-                            if is_valid_image_bytes(&bytes) {
-                                return Ok(Some(bytes));
-                            }
-                        }
-                        Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
-                        Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => {
-                            return Err(e);
+            let mut ref_expired = false;
+            let candidates = select_preview_candidates(&media, max_bytes, thumb_budget, home_dc);
+            for candidate in candidates {
+                match candidate {
+                    PreviewCandidate::Inline(bytes) => {
+                        if is_valid_image_bytes(&bytes) {
+                            return Ok(Some(bytes));
                         }
                     }
-                }
-            }
-
-            // 2. Fall back to embedded PhotoCachedSize only if it contains valid complete image bytes.
-            if let Some(inline) = select_inline_thumb(&thumbs, thumb_budget) {
-                if is_valid_image_bytes(&inline) {
-                    return Ok(Some(inline));
-                }
-            }
-
-            // 3. For image documents without thumbnails, fetch the full document when within budget.
-            if let Media::Document(doc) = media {
-                let is_image = doc.mime_type().is_some_and(|m| m.starts_with("image/"));
-                let doc_size = doc.size().unwrap_or(0);
-                if is_image && doc_size > 0 && doc_size <= thumb_budget {
-                    if let Some(location) = doc.to_raw_input_location() {
+                    PreviewCandidate::Remote {
+                        location,
+                        dc_id,
+                        target_size,
+                    } => {
                         match self
-                            .fetch_location_range(location, initial_dc, 0, doc_size as u64)
+                            .fetch_location_range(location, dc_id, 0, target_size)
                             .await
                         {
                             Ok(bytes) => {
@@ -686,7 +720,10 @@ impl TelegramGateway for GrammersGateway {
                                     return Ok(Some(bytes));
                                 }
                             }
-                            Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => continue,
+                            Err(FetchError::FileReferenceExpired(_)) if attempt == 0 => {
+                                ref_expired = true;
+                                break;
+                            }
                             Err(FetchError::FileReferenceExpired(e)) | Err(FetchError::Drive(e)) => {
                                 return Err(e);
                             }
@@ -695,6 +732,9 @@ impl TelegramGateway for GrammersGateway {
                 }
             }
 
+            if ref_expired {
+                continue;
+            }
             return Ok(None);
         }
 
@@ -796,7 +836,7 @@ fn source_chat_id(source: &StorageSource) -> i64 {
 }
 
 /// Checks that `bytes` begins with a complete supported image magic signature
-/// (JPEG `FF D8`, PNG `89 50 4E 47`, WebP `RIFF....WEBP`, or GIF `GIF8`).
+/// (JPEG `FF D8 FF`, PNG `89 50 4E 47`, WebP `RIFF....WEBP`, GIF `GIF8`, or HEIF/HEIC `ftyp`).
 pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
     if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         return true;
@@ -810,25 +850,268 @@ pub fn is_valid_image_bytes(bytes: &[u8]) -> bool {
     if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
         return true;
     }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"hevc") {
+            return true;
+        }
+    }
     false
 }
 
-fn select_downloadable_thumb(
-    thumbs: &[PhotoSize],
+/// Extracts the sent message ID from any `tl::enums::Updates` variant returned by `sendMedia`.
+pub(crate) fn extract_sent_message_id(updates: &tl::enums::Updates) -> Option<i32> {
+    match updates {
+        tl::enums::Updates::UpdateShortSentMessage(u) => Some(u.id),
+        tl::enums::Updates::UpdateShort(u) => extract_message_id_from_update(&u.update),
+        tl::enums::Updates::Updates(u) => u.updates.iter().find_map(extract_message_id_from_update),
+        tl::enums::Updates::Combined(u) => u.updates.iter().find_map(extract_message_id_from_update),
+        _ => None,
+    }
+}
+
+fn extract_message_id_from_update(update: &tl::enums::Update) -> Option<i32> {
+    match update {
+        tl::enums::Update::MessageId(u) => Some(u.id),
+        tl::enums::Update::NewMessage(u) => message_id_from_tl(&u.message),
+        tl::enums::Update::NewChannelMessage(u) => message_id_from_tl(&u.message),
+        _ => None,
+    }
+}
+
+fn message_id_from_tl(message: &tl::enums::Message) -> Option<i32> {
+    match message {
+        tl::enums::Message::Message(m) => Some(m.id),
+        _ => None,
+    }
+}
+
+fn extract_messages_vec(response: tl::enums::messages::Messages) -> Vec<tl::enums::Message> {
+    match response {
+        tl::enums::messages::Messages::Messages(m) => m.messages,
+        tl::enums::messages::Messages::Slice(m) => m.messages,
+        tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+        tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+    }
+}
+
+/// Finds a message by ID across all `tl::enums::messages::Messages` variants without filtering
+/// Saved Messages by `peer_id == 0` (Telegram returns `Peer::User(self_user_id)`).
+pub(crate) fn find_message_media(
+    response: tl::enums::messages::Messages,
+    msg_id: i32,
+    chat_id: i64,
+    home_dc: i32,
+) -> Result<(tl::enums::MessageMedia, i32), DriveError> {
+    let messages = extract_messages_vec(response);
+    let found = messages.into_iter().find_map(|msg| match msg {
+        tl::enums::Message::Message(m) if m.id == msg_id => Some(m),
+        _ => None,
+    });
+
+    let message = found.ok_or_else(|| {
+        DriveError::NotFound(format!(
+            "message {msg_id} missing from Telegram response (chat {chat_id})"
+        ))
+    })?;
+
+    let media = message.media.ok_or_else(|| {
+        DriveError::NotFound(format!("message {msg_id} has empty media"))
+    })?;
+
+    if matches!(media, tl::enums::MessageMedia::Empty) {
+        return Err(DriveError::NotFound(format!(
+            "message {msg_id} has unsupported/empty media: Empty"
+        )));
+    }
+
+    Ok((media, home_dc))
+}
+
+fn message_media_kind(media: &tl::enums::MessageMedia) -> &'static str {
+    match media {
+        tl::enums::MessageMedia::Empty => "Empty",
+        tl::enums::MessageMedia::Photo(_) => "Photo",
+        tl::enums::MessageMedia::Document(_) => "Document",
+        tl::enums::MessageMedia::WebPage(_) => "WebPage",
+        tl::enums::MessageMedia::Geo(_) => "Geo",
+        tl::enums::MessageMedia::Contact(_) => "Contact",
+        tl::enums::MessageMedia::Poll(_) => "Poll",
+        tl::enums::MessageMedia::Dice(_) => "Dice",
+        _ => "Other",
+    }
+}
+
+/// Extracts the full downloadable `InputFileLocation` and target DC ID from `Document` or `Photo`.
+pub(crate) fn resolve_download_location(
+    media: &tl::enums::MessageMedia,
+    msg_id: i64,
+    home_dc: i32,
+) -> Result<(tl::enums::InputFileLocation, i32), DriveError> {
+    match media {
+        tl::enums::MessageMedia::Document(d) => match &d.document {
+            Some(tl::enums::Document::Document(doc)) => Ok((
+                tl::types::InputDocumentFileLocation {
+                    id: doc.id,
+                    access_hash: doc.access_hash,
+                    file_reference: doc.file_reference.clone(),
+                    thumb_size: String::new(),
+                }
+                .into(),
+                if doc.dc_id > 0 { doc.dc_id } else { home_dc },
+            )),
+            _ => Err(DriveError::NotFound(format!(
+                "message {msg_id} has unsupported/empty media: Document(empty)"
+            ))),
+        },
+        tl::enums::MessageMedia::Photo(p) => match &p.photo {
+            Some(tl::enums::Photo::Photo(photo)) => {
+                let best = select_largest_downloadable_photo_size(&photo.sizes).ok_or_else(|| {
+                    DriveError::NotFound(format!(
+                        "message {msg_id} has unsupported/empty media: Photo(no downloadable size)"
+                    ))
+                })?;
+                Ok((
+                    tl::types::InputPhotoFileLocation {
+                        id: photo.id,
+                        access_hash: photo.access_hash,
+                        file_reference: photo.file_reference.clone(),
+                        thumb_size: best.0,
+                    }
+                    .into(),
+                    if photo.dc_id > 0 { photo.dc_id } else { home_dc },
+                ))
+            }
+            _ => Err(DriveError::NotFound(format!(
+                "message {msg_id} has unsupported/empty media: Photo(empty)"
+            ))),
+        },
+        other => Err(DriveError::NotFound(format!(
+            "message {msg_id} has unsupported/empty media: {}",
+            message_media_kind(other)
+        ))),
+    }
+}
+
+pub(crate) enum PreviewCandidate {
+    Remote {
+        location: tl::enums::InputFileLocation,
+        dc_id: i32,
+        target_size: u64,
+    },
+    Inline(Vec<u8>),
+}
+
+/// Builds an ordered list of preview candidates (downloadable thumb -> inline cached -> small image doc).
+pub(crate) fn select_preview_candidates(
+    media: &tl::enums::MessageMedia,
     preferred_max_bytes: usize,
     hard_max_bytes: usize,
-) -> Option<&PhotoSize> {
-    let candidates: Vec<&PhotoSize> = thumbs
+    home_dc: i32,
+) -> Vec<PreviewCandidate> {
+    let mut out = Vec::new();
+    match media {
+        tl::enums::MessageMedia::Photo(p) => {
+            if let Some(tl::enums::Photo::Photo(photo)) = &p.photo {
+                let dc_id = if photo.dc_id > 0 { photo.dc_id } else { home_dc };
+                if let Some((thumb_size, size)) =
+                    select_best_thumb_size(&photo.sizes, preferred_max_bytes, hard_max_bytes)
+                {
+                    out.push(PreviewCandidate::Remote {
+                        location: tl::types::InputPhotoFileLocation {
+                            id: photo.id,
+                            access_hash: photo.access_hash,
+                            file_reference: photo.file_reference.clone(),
+                            thumb_size,
+                        }
+                        .into(),
+                        dc_id,
+                        target_size: (size as u64).max(hard_max_bytes as u64),
+                    });
+                }
+                if let Some(inline) = select_inline_thumb_bytes(&photo.sizes, hard_max_bytes) {
+                    out.push(PreviewCandidate::Inline(inline));
+                }
+            }
+        }
+        tl::enums::MessageMedia::Document(d) => {
+            if let Some(tl::enums::Document::Document(doc)) = &d.document {
+                let dc_id = if doc.dc_id > 0 { doc.dc_id } else { home_dc };
+                if let Some(thumbs) = &doc.thumbs {
+                    if let Some((thumb_size, size)) =
+                        select_best_thumb_size(thumbs, preferred_max_bytes, hard_max_bytes)
+                    {
+                        out.push(PreviewCandidate::Remote {
+                            location: tl::types::InputDocumentFileLocation {
+                                id: doc.id,
+                                access_hash: doc.access_hash,
+                                file_reference: doc.file_reference.clone(),
+                                thumb_size,
+                            }
+                            .into(),
+                            dc_id,
+                            target_size: (size as u64).max(hard_max_bytes as u64),
+                        });
+                    }
+                    if let Some(inline) = select_inline_thumb_bytes(thumbs, hard_max_bytes) {
+                        out.push(PreviewCandidate::Inline(inline));
+                    }
+                }
+                let is_image = doc.mime_type.starts_with("image/");
+                let doc_size = usize::try_from(doc.size).unwrap_or(usize::MAX);
+                if is_image && doc.size > 0 && doc_size <= hard_max_bytes {
+                    out.push(PreviewCandidate::Remote {
+                        location: tl::types::InputDocumentFileLocation {
+                            id: doc.id,
+                            access_hash: doc.access_hash,
+                            file_reference: doc.file_reference.clone(),
+                            thumb_size: String::new(),
+                        }
+                        .into(),
+                        dc_id,
+                        target_size: doc.size as u64,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn downloadable_photo_size_info(size: &tl::enums::PhotoSize) -> Option<(String, usize)> {
+    match size {
+        tl::enums::PhotoSize::Size(s) => Some((s.r#type.clone(), s.size.max(0) as usize)),
+        tl::enums::PhotoSize::Progressive(p) => {
+            let max_s = p.sizes.iter().copied().max().unwrap_or(0).max(0) as usize;
+            Some((p.r#type.clone(), max_s))
+        }
+        _ => None,
+    }
+}
+
+fn select_largest_downloadable_photo_size(sizes: &[tl::enums::PhotoSize]) -> Option<(String, usize)> {
+    sizes
         .iter()
-        .filter(|t| matches!(t, PhotoSize::Size(_) | PhotoSize::Progressive(_)))
+        .filter_map(downloadable_photo_size_info)
+        .max_by_key(|(_, sz)| *sz)
+}
+
+fn select_best_thumb_size(
+    thumbs: &[tl::enums::PhotoSize],
+    preferred_max_bytes: usize,
+    hard_max_bytes: usize,
+) -> Option<(String, usize)> {
+    let candidates: Vec<(String, usize)> = thumbs
+        .iter()
+        .filter_map(downloadable_photo_size_info)
         .collect();
     if candidates.is_empty() {
         return None;
     }
 
-    // Prefer medium/crisp Telegram thumbnail types first ("m", "x", "y", "s").
-    let rank = |t: &&PhotoSize| -> u8 {
-        match t.photo_type().as_str() {
+    let rank = |kind: &str| -> u8 {
+        match kind {
             "m" => 0,
             "x" => 1,
             "y" => 2,
@@ -839,33 +1122,23 @@ fn select_downloadable_thumb(
 
     candidates
         .iter()
-        .copied()
-        .filter(|t| t.size() > 0 && t.size() <= preferred_max_bytes)
-        .min_by_key(|t| (rank(t), std::cmp::Reverse(t.size())))
+        .filter(|(_, sz)| *sz > 0 && *sz <= preferred_max_bytes)
+        .min_by_key(|(t, sz)| (rank(t), std::cmp::Reverse(*sz)))
         .or_else(|| {
             candidates
                 .iter()
-                .copied()
-                .filter(|t| t.size() > 0 && t.size() <= hard_max_bytes)
-                .min_by_key(|t| (rank(t), t.size()))
+                .filter(|(_, sz)| *sz > 0 && *sz <= hard_max_bytes)
+                .min_by_key(|(t, sz)| (rank(t), *sz))
         })
-        .or_else(|| {
-            candidates
-                .iter()
-                .copied()
-                .min_by_key(|t| (rank(t), t.size()))
-        })
+        .or_else(|| candidates.iter().min_by_key(|(t, sz)| (rank(t), *sz)))
+        .cloned()
 }
 
-fn select_inline_thumb(thumbs: &[PhotoSize], max_bytes: usize) -> Option<Vec<u8>> {
-    // Only use PhotoCachedSize (complete JPEG bytes); skip PhotoStrippedSize because it
-    // omits standard JPEG headers/tables and fails decoding on Android BitmapFactory / Coil.
+fn select_inline_thumb_bytes(thumbs: &[tl::enums::PhotoSize], max_bytes: usize) -> Option<Vec<u8>> {
     for thumb in thumbs {
-        if let PhotoSize::Cached(_) = thumb {
-            if let Some(data) = thumb.to_data() {
-                if !data.is_empty() && data.len() <= max_bytes && is_valid_image_bytes(&data) {
-                    return Some(data);
-                }
+        if let tl::enums::PhotoSize::Cached(c) = thumb {
+            if !c.bytes.is_empty() && c.bytes.len() <= max_bytes && is_valid_image_bytes(&c.bytes) {
+                return Some(c.bytes.clone());
             }
         }
     }
@@ -894,4 +1167,251 @@ async fn read_chunk_exact_or_eof(
         }
     }
     Ok(filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_message(id: i32, peer_user_id: i64, media: Option<tl::enums::MessageMedia>) -> tl::enums::Message {
+        tl::types::Message {
+            out: true,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id,
+            from_id: None,
+            from_boosts_applied: None,
+            peer_id: tl::types::PeerUser { user_id: peer_user_id }.into(),
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            reply_to: None,
+            date: 1_700_000_000,
+            message: String::new(),
+            media,
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+        }
+        .into()
+    }
+
+    fn sample_document_media(doc_id: i64, mime_type: &str, size: i64, dc_id: i32) -> tl::enums::MessageMedia {
+        tl::types::MessageMediaDocument {
+            nopremium: false,
+            spoiler: false,
+            video: false,
+            round: false,
+            voice: false,
+            document: Some(
+                tl::types::Document {
+                    id: doc_id,
+                    access_hash: 999_888,
+                    file_reference: vec![1, 2, 3],
+                    date: 1_700_000_000,
+                    mime_type: mime_type.to_string(),
+                    size,
+                    thumbs: None,
+                    video_thumbs: None,
+                    dc_id,
+                    attributes: Vec::new(),
+                }
+                .into(),
+            ),
+            alt_documents: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        }
+        .into()
+    }
+
+    fn sample_photo_media(photo_id: i64, dc_id: i32) -> tl::enums::MessageMedia {
+        tl::types::MessageMediaPhoto {
+            spoiler: false,
+            photo: Some(
+                tl::types::Photo {
+                    id: photo_id,
+                    access_hash: 777_666,
+                    file_reference: vec![4, 5, 6],
+                    date: 1_700_000_000,
+                    sizes: vec![
+                        tl::types::PhotoSize {
+                            r#type: "m".to_string(),
+                            w: 320,
+                            h: 240,
+                            size: 18_000,
+                        }
+                        .into(),
+                        tl::types::PhotoSizeProgressive {
+                            r#type: "y".to_string(),
+                            w: 1280,
+                            h: 960,
+                            sizes: vec![12_000, 48_000, 96_000],
+                        }
+                        .into(),
+                    ],
+                    video_sizes: None,
+                    dc_id,
+                }
+                .into(),
+            ),
+            ttl_seconds: None,
+        }
+        .into()
+    }
+
+    #[test]
+    fn extract_sent_message_id_handles_all_update_variants() {
+        let short_sent = tl::enums::Updates::UpdateShortSentMessage(
+            tl::types::UpdateShortSentMessage {
+                out: true,
+                id: 2116,
+                pts: 1,
+                pts_count: 1,
+                date: 1_700_000_000,
+                media: None,
+                entities: None,
+                ttl_period: None,
+            },
+        );
+        assert_eq!(extract_sent_message_id(&short_sent), Some(2116));
+
+        let msg_id_update = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![tl::types::UpdateMessageId {
+                id: 2118,
+                random_id: 42,
+            }
+            .into()],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 1_700_000_000,
+            seq: 0,
+        });
+        assert_eq!(extract_sent_message_id(&msg_id_update), Some(2118));
+
+        let new_msg_update = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![tl::types::UpdateNewMessage {
+                message: sample_message(2111, 123456, None),
+                pts: 2,
+                pts_count: 1,
+            }
+            .into()],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 1_700_000_000,
+            seq: 0,
+        });
+        assert_eq!(extract_sent_message_id(&new_msg_update), Some(2111));
+
+        let new_ch_msg_update = tl::enums::Updates::Combined(tl::types::UpdatesCombined {
+            updates: vec![tl::types::UpdateNewChannelMessage {
+                message: sample_message(505, 123456, None),
+                pts: 3,
+                pts_count: 1,
+            }
+            .into()],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 1_700_000_000,
+            seq_start: 0,
+            seq: 0,
+        });
+        assert_eq!(extract_sent_message_id(&new_ch_msg_update), Some(505));
+    }
+
+    #[test]
+    fn find_message_media_handles_all_messages_variants_and_saved_messages_peer() {
+        // Saved Messages (chat_id = 0) returns Peer::User(real_self_id) instead of 0.
+        let m1 = sample_message(2116, 987654321, Some(sample_document_media(10, "image/jpeg", 106_000, 2)));
+        let resp_messages = tl::enums::messages::Messages::Messages(tl::types::messages::Messages {
+            messages: vec![m1.clone()],
+            topics: Vec::new(),
+            chats: Vec::new(),
+            users: Vec::new(),
+        });
+        assert!(find_message_media(resp_messages, 2116, 0, 1).is_ok());
+
+        let resp_slice = tl::enums::messages::Messages::Slice(tl::types::messages::MessagesSlice {
+            inexact: false,
+            count: 1,
+            next_rate: None,
+            offset_id_offset: None,
+            search_flood: None,
+            messages: vec![m1.clone()],
+            topics: Vec::new(),
+            chats: Vec::new(),
+            users: Vec::new(),
+        });
+        assert!(find_message_media(resp_slice, 2116, 0, 1).is_ok());
+
+        let resp_channel = tl::enums::messages::Messages::ChannelMessages(
+            tl::types::messages::ChannelMessages {
+                inexact: false,
+                pts: 10,
+                count: 1,
+                offset_id_offset: None,
+                messages: vec![m1],
+                topics: Vec::new(),
+                chats: Vec::new(),
+                users: Vec::new(),
+            },
+        );
+        assert!(find_message_media(resp_channel, 2116, 42, 1).is_ok());
+    }
+
+    #[test]
+    fn resolve_download_location_supports_photo_heic_and_tdv1_document() {
+        let photo = sample_photo_media(101, 4);
+        let (loc, dc) = resolve_download_location(&photo, 2111, 1).expect("photo location");
+        assert_eq!(dc, 4);
+        assert!(matches!(loc, tl::enums::InputFileLocation::InputPhotoFileLocation(p) if p.thumb_size == "y"));
+
+        let heic = sample_document_media(202, "image/heic", 240_000, 2);
+        let (loc, dc) = resolve_download_location(&heic, 2118, 1).expect("heic doc location");
+        assert_eq!(dc, 2);
+        assert!(matches!(loc, tl::enums::InputFileLocation::InputDocumentFileLocation(d) if d.id == 202));
+
+        let tdv1 = sample_document_media(303, "application/octet-stream", 512_000, 3);
+        let (loc, dc) = resolve_download_location(&tdv1, 2120, 1).expect("tdv1 doc location");
+        assert_eq!(dc, 3);
+        assert!(matches!(loc, tl::enums::InputFileLocation::InputDocumentFileLocation(d) if d.id == 303));
+    }
+
+    #[test]
+    fn is_valid_image_bytes_accepts_heic_and_heif_brands() {
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypheic\x00\x00"));
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypmif1\x00\x00"));
+        assert!(is_valid_image_bytes(b"\x00\x00\x00\x18ftypheix\x00\x00"));
+        assert!(!is_valid_image_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00"));
+    }
 }
