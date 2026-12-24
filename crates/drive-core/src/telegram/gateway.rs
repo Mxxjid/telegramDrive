@@ -1136,7 +1136,7 @@ fn select_best_thumb_size(
 
 fn select_inline_thumb_bytes(thumbs: &[tl::enums::PhotoSize], max_bytes: usize) -> Option<Vec<u8>> {
     for thumb in thumbs {
-        if let tl::enums::PhotoSize::Cached(c) = thumb {
+        if let tl::enums::PhotoSize::PhotoCachedSize(c) = thumb {
             if !c.bytes.is_empty() && c.bytes.len() <= max_bytes && is_valid_image_bytes(&c.bytes) {
                 return Some(c.bytes.clone());
             }
@@ -1221,6 +1221,9 @@ mod tests {
             suggested_post: None,
             schedule_repeat_period: None,
             summary_from_language: None,
+            from_rank: None,
+            guestchat_via_from: None,
+            rich_message: None,
         }
         .into()
     }
@@ -1258,8 +1261,10 @@ mod tests {
     fn sample_photo_media(photo_id: i64, dc_id: i32) -> tl::enums::MessageMedia {
         tl::types::MessageMediaPhoto {
             spoiler: false,
+            live_photo: false,
             photo: Some(
                 tl::types::Photo {
+                    has_stickers: false,
                     id: photo_id,
                     access_hash: 777_666,
                     file_reference: vec![4, 5, 6],
@@ -1285,6 +1290,7 @@ mod tests {
                 }
                 .into(),
             ),
+            video: None,
             ttl_seconds: None,
         }
         .into()
