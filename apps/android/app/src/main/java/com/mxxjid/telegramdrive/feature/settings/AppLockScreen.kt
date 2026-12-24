@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,11 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.mxxjid.telegramdrive.ui.components.DriveMotion
+import com.mxxjid.telegramdrive.ui.components.pressScale
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 import kotlinx.coroutines.launch
@@ -53,7 +56,7 @@ import kotlin.math.roundToInt
 
 /**
  * Full-screen Light/Dark adaptive numeric PIN keypad supporting both App Lock gate
- * and PIN setup/confirmation flows.
+ * and PIN setup/confirmation flows with tactile spring buttons and haptics.
  */
 @Composable
 fun AppLockScreen(
@@ -102,6 +105,15 @@ fun AppLockScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        colors.accent.copy(alpha = if (colors.isLight) 0.09f else 0.12f),
+                        Color.Transparent,
+                    ),
+                    radius = 780f,
+                ),
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -110,7 +122,8 @@ fun AppLockScreen(
                 onClick = onDismiss,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .pressScale(pressedScale = 0.88f),
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
             }
@@ -125,13 +138,13 @@ fun AppLockScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 44.dp),
+                modifier = Modifier.padding(top = 48.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(64.dp)
                         .clip(CircleShape)
-                        .background(colors.accent.copy(alpha = 0.14f))
+                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.15f))
                         .border(1.dp, colors.accent.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -139,14 +152,14 @@ fun AppLockScreen(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = colors.accent,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(28.dp),
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(20.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -156,19 +169,19 @@ fun AppLockScreen(
                     color = colors.textSecondary,
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(30.dp))
 
-                // Animated PIN dots
+                // Spring-popping PIN indicator dots.
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
                 ) {
                     repeat(maxDigits) { idx ->
                         val filled = idx < pin.length
                         val dotSize by animateDpAsState(
-                            targetValue = if (filled) 15.dp else 11.dp,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+                            targetValue = if (filled) 16.dp else 11.dp,
+                            animationSpec = DriveMotion.TabIndicatorSpring,
                             label = "pin-dot-size",
                         )
                         val dotColor by animateColorAsState(
@@ -199,7 +212,7 @@ fun AppLockScreen(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(bottom = 18.dp),
+                modifier = Modifier.padding(bottom = 20.dp),
             ) {
                 val rows = listOf(
                     listOf("1", "2", "3"),
@@ -216,7 +229,6 @@ fun AppLockScreen(
                                 label = digit,
                                 onClick = {
                                     if (pin.length < maxDigits) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val next = pin + digit
                                         pin = next
                                         if (!showSubmitButton && next.length >= minDigits && next.length == maxDigits) {
@@ -233,14 +245,17 @@ fun AppLockScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        modifier = Modifier.size(72.dp),
+                        modifier = Modifier.size(74.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (pin.length >= minDigits) {
-                            TextButton(onClick = { onPinComplete(pin) }) {
+                            TextButton(
+                                onClick = { onPinComplete(pin) },
+                                modifier = Modifier.pressScale(pressedScale = 0.90f, hapticOnPress = true),
+                            ) {
                                 Text(
                                     text = "OK",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = colors.accent,
                                 )
                             }
@@ -250,7 +265,6 @@ fun AppLockScreen(
                         label = "0",
                         onClick = {
                             if (pin.length < maxDigits) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val next = pin + "0"
                                 pin = next
                                 if (!showSubmitButton && next.length == maxDigits) {
@@ -261,10 +275,10 @@ fun AppLockScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(74.dp)
+                            .pressScale(enabled = pin.isNotEmpty(), pressedScale = 0.88f, hapticOnPress = true)
                             .clip(CircleShape)
                             .clickable(enabled = pin.isNotEmpty()) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 pin = pin.dropLast(1)
                             },
                         contentAlignment = Alignment.Center,
@@ -289,16 +303,19 @@ private fun PinKeyButton(
     val colors = DriveTheme.colors
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .size(74.dp)
+            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
             .clip(CircleShape)
-            .background(colors.card)
+            .background(colors.surfaceElevated)
             .border(1.dp, colors.border, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.headlineSmall.merge(TabularNumStyle),
+            style = MaterialTheme.typography.headlineSmall.merge(TabularNumStyle).copy(
+                fontWeight = FontWeight.Medium,
+            ),
             color = colors.textPrimary,
         )
     }

@@ -7,11 +7,17 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,9 +30,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,30 +49,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -75,6 +78,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +90,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,11 +98,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import coil3.ImageLoader
-import coil3.compose.AsyncImage
-import com.mxxjid.telegramdrive.feature.media.TelegramPreviewKey
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -107,58 +107,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil3.ImageLoader
 import com.mxxjid.telegramdrive.feature.auth.AuthUiState
 import com.mxxjid.telegramdrive.feature.auth.ProxyUiState
 import com.mxxjid.telegramdrive.feature.auth.Socks5ProxySheet
 import com.mxxjid.telegramdrive.feature.auth.obsidianFieldColors
+import com.mxxjid.telegramdrive.ui.components.DriveMotion
 import com.mxxjid.telegramdrive.ui.components.EmptyStateCard
 import com.mxxjid.telegramdrive.ui.components.ErrorStateCard
+import com.mxxjid.telegramdrive.ui.components.FileCategory
+import com.mxxjid.telegramdrive.ui.components.FilePreviewTile
+import com.mxxjid.telegramdrive.ui.components.FileVisualStyle
+import com.mxxjid.telegramdrive.ui.components.FileVisuals
 import com.mxxjid.telegramdrive.ui.components.OfflineBanner
 import com.mxxjid.telegramdrive.ui.components.ShimmerBox
+import com.mxxjid.telegramdrive.ui.components.pressScale
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
-import com.mxxjid.telegramdrive.ui.theme.AmberWarning
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
-import com.mxxjid.telegramdrive.ui.theme.RoseError
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextMuted
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 import com.mxxjid.telegramdrive.ui.util.Formatters
 
-@Immutable
-data class FileVisualStyle(
-    val icon: ImageVector,
-    val tint: Color,
-    val badge: String,
-)
-
 object DriveUiHelpers {
-    fun classifyFile(name: String, mimeType: String, isEncrypted: Boolean): FileVisualStyle {
-        if (isEncrypted) {
-            return FileVisualStyle(Icons.Rounded.Lock, AmberWarning, "VAULT")
-        }
-        val lowerMime = mimeType.lowercase()
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return when {
-            lowerMime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi") ->
-                FileVisualStyle(Icons.Rounded.VideoFile, ElectricCyan, "VIDEO")
-            lowerMime.startsWith("audio/") || ext in setOf("mp3", "flac", "m4a", "ogg", "opus", "wav") ->
-                FileVisualStyle(Icons.Rounded.AudioFile, EmeraldSuccess, "AUDIO")
-            lowerMime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif") ->
-                FileVisualStyle(Icons.Rounded.Image, Color(0xFFA78BFA), "IMAGE")
-            lowerMime == "application/pdf" || ext == "pdf" ->
-                FileVisualStyle(Icons.Rounded.PictureAsPdf, RoseError, "PDF")
-            ext in setOf("zip", "rar", "7z", "tar", "gz") ->
-                FileVisualStyle(Icons.Rounded.FolderZip, AmberWarning, "ZIP")
-            else ->
-                FileVisualStyle(Icons.Rounded.InsertDriveFile, TextSecondary, "FILE")
-        }
-    }
+    fun classifyFile(
+        name: String,
+        mimeType: String,
+        isEncrypted: Boolean,
+        isLight: Boolean = false,
+    ): FileVisualStyle = FileVisuals.classify(name, mimeType, isEncrypted, isLight)
 
     fun formatBreadcrumbPath(crumbs: List<DriveFolderItem>): String {
         if (crumbs.isEmpty()) return "Home"
@@ -201,6 +175,7 @@ fun DriveBrowserScreen(
     onOpenSettings: () -> Unit,
     onClearNotice: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -235,87 +210,228 @@ fun DriveBrowserScreen(
     val visibleFiles = if (displayingSearch) state.searchResults else state.files
     val visibleFolders = if (displayingSearch) emptyList() else state.folders
 
+    val statusColor = when {
+        state.isRefreshing -> colors.accent
+        isOnline -> colors.success
+        else -> colors.warning
+    }
+    val accountInitial = (authState.account?.firstName?.firstOrNull() ?: 'T').uppercaseChar().toString()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DriveTheme.colors.background)
+            .background(colors.background)
             .statusBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header
+            // 1. Slim, uncluttered top row: Search pill + Account/Settings status avatar.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
+                // Sleek 46dp FTS5 search bar pill.
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onAccountSheetVisible(true) }
-                        .padding(vertical = 2.dp),
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(colors.card)
+                        .border(
+                            width = 1.dp,
+                            color = if (displayingSearch) colors.accent.copy(alpha = 0.5f) else colors.border,
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Telegram Drive",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = DriveTheme.colors.textPrimary,
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = if (displayingSearch) colors.accent else colors.textMuted,
+                        modifier = Modifier.size(19.dp),
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val dotColor = when {
-                            state.isRefreshing -> DriveTheme.colors.accent
-                            isOnline -> DriveTheme.colors.success
-                            else -> DriveTheme.colors.warning
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search Drive…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        val statusLabel = when {
-                            state.isRefreshing -> "Syncing…"
-                            isOnline && authState.proxy.isActive -> "Connected · SOCKS5"
-                            isOnline -> "Connected"
-                            authState.proxy.isActive -> "Offline · SOCKS5"
-                            else -> "Offline cache"
-                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = {
+                                if (!state.isSearchExpanded && it.isNotEmpty()) {
+                                    onToggleSearch(true)
+                                }
+                                onSearchQueryChanged(it)
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(colors.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = state.searchQuery.isNotEmpty(),
+                        enter = fadeIn() + scaleIn(initialScale = 0.7f),
+                        exit = fadeOut() + scaleOut(targetScale = 0.7f),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(24.dp)
+                                .pressScale(pressedScale = 0.88f)
                                 .clip(CircleShape)
-                                .background(dotColor),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DriveTheme.colors.textSecondary,
-                        )
+                                .background(colors.surface)
+                                .clickable {
+                                    onSearchQueryChanged("")
+                                    onToggleSearch(false)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeaderIconButton(
-                        icon = if (state.isSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = if (state.isSearchExpanded) DriveTheme.colors.accent else DriveTheme.colors.textPrimary,
-                        onClick = { onToggleSearch(!state.isSearchExpanded) },
+                // Compact account avatar with live connection ring/dot.
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .pressScale(pressedScale = 0.92f, hapticOnPress = true)
+                        .clickable { onAccountSheetVisible(true) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(colors.card)
+                            .border(1.5.dp, statusColor.copy(alpha = 0.75f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = accountInitial,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                            .border(2.dp, colors.background, CircleShape),
                     )
+                }
+            }
+
+            // 2. Compact secondary strip: scrollable Storage Root chips + Sort & Layout pills.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(state.roots, key = { it.id }) { root ->
+                        val selected = root.id == state.selectedRootId
+                        val bg by animateColorAsState(
+                            targetValue = if (selected) colors.accent else colors.card,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
+                            label = "root-chip-bg",
+                        )
+                        val borderColor by animateColorAsState(
+                            targetValue = if (selected) colors.accent else colors.border,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
+                            label = "root-chip-border",
+                        )
+                        Text(
+                            text = root.title,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) colors.onAccent else colors.textSecondary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .pressScale(pressedScale = 0.94f, hapticOnPress = true)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(1.dp, borderColor, CircleShape)
+                                .clickable { onSelectRoot(root) }
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                        )
+                    }
+                    item(key = "add-channel") {
+                        Row(
+                            modifier = Modifier
+                                .pressScale(pressedScale = 0.94f)
+                                .clip(CircleShape)
+                                .background(colors.surface)
+                                .border(1.dp, colors.border, CircleShape)
+                                .clickable { onNewChannelDialogVisible(true) }
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Channel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accent,
+                            )
+                        }
+                    }
+                }
+
+                // Trailing Sort & Grid/List toggle pills.
+                Row(
+                    modifier = Modifier.padding(end = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Box {
-                        HeaderIconButton(
-                            icon = Icons.Rounded.Sort,
-                            contentDescription = "Sort",
-                            tint = DriveTheme.colors.textPrimary,
+                        ToolbarIconPill(
+                            icon = Icons.Rounded.SwapVert,
+                            contentDescription = "Sort (${state.sortOption.label})",
                             onClick = { sortMenuExpanded = true },
                         )
                         DropdownMenu(
                             expanded = sortMenuExpanded,
                             onDismissRequest = { sortMenuExpanded = false },
-                            containerColor = DriveTheme.colors.surface,
+                            containerColor = colors.surfaceElevated,
                         ) {
                             DriveSortOption.entries.forEach { option ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
                                             text = option.label,
-                                            color = if (state.sortOption == option) DriveTheme.colors.accent else DriveTheme.colors.textPrimary,
+                                            fontWeight = if (state.sortOption == option) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (state.sortOption == option) colors.accent else colors.textPrimary,
                                         )
                                     },
                                     onClick = {
@@ -326,99 +442,20 @@ fun DriveBrowserScreen(
                             }
                         }
                     }
-                    HeaderIconButton(
+                    ToolbarIconPill(
                         icon = if (state.viewMode == DriveViewMode.Grid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                        contentDescription = "Toggle layout",
-                        tint = DriveTheme.colors.textPrimary,
+                        contentDescription = "Toggle Grid or List view",
                         onClick = onToggleViewMode,
-                    )
-                    HeaderIconButton(
-                        icon = Icons.Rounded.Settings,
-                        contentDescription = "Settings",
-                        tint = DriveTheme.colors.textPrimary,
-                        onClick = onOpenSettings,
                     )
                 }
             }
 
-            // Collapsible debounced FTS5 search pill
+            // 3. Animated breadcrumb strip when inside a nested folder.
             AnimatedVisibility(
-                visible = state.isSearchExpanded,
+                visible = !displayingSearch && state.breadcrumbs.isNotEmpty(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = onSearchQueryChanged,
-                    placeholder = { Text("Search files instantly (FTS5)…", color = DriveTheme.colors.textMuted) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = DriveTheme.colors.textSecondary) },
-                    trailingIcon = {
-                        if (state.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChanged("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = DriveTheme.colors.textSecondary)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = obsidianFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            // Storage roots horizontal switcher
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(state.roots, key = { it.id }) { root ->
-                    val selected = root.id == state.selectedRootId
-                    Text(
-                        text = root.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) DriveTheme.colors.onAccent else DriveTheme.colors.textSecondary,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (selected) DriveTheme.colors.accent else DriveTheme.colors.card)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) DriveTheme.colors.accent else DriveTheme.colors.border,
-                                shape = CircleShape,
-                            )
-                            .clickable { onSelectRoot(root) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    )
-                }
-                item(key = "add-channel") {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(DriveTheme.colors.surface)
-                            .border(1.dp, DriveTheme.colors.border, CircleShape)
-                            .clickable { onNewChannelDialogVisible(true) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = DriveTheme.colors.accent,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Channel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DriveTheme.colors.accent,
-                        )
-                    }
-                }
-            }
-
-            // Virtual folder breadcrumb bar
-            if (!displayingSearch && state.breadcrumbs.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -428,10 +465,11 @@ fun DriveBrowserScreen(
                 ) {
                     Text(
                         text = "Home",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DriveTheme.colors.accent,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = colors.accent,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .pressScale(pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { onNavigateToBreadcrumb(null) }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
@@ -439,16 +477,21 @@ fun DriveBrowserScreen(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = DriveTheme.colors.textMuted,
+                            tint = colors.textMuted,
                             modifier = Modifier.size(16.dp),
                         )
                         val isLeaf = idx == state.breadcrumbs.lastIndex
                         Text(
                             text = crumb.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isLeaf) DriveTheme.colors.textPrimary else DriveTheme.colors.accent,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isLeaf) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (isLeaf) colors.textPrimary else colors.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .pressScale(enabled = !isLeaf, pressedScale = 0.94f)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = !isLeaf) { onNavigateToBreadcrumb(crumb.id) }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
@@ -457,35 +500,42 @@ fun DriveBrowserScreen(
             }
 
             // Notice banner
-            if (!state.notice.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DriveTheme.colors.accent.copy(alpha = 0.12f))
-                        .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                        .clickable { onClearNotice() }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DriveTheme.colors.textPrimary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss",
-                        tint = DriveTheme.colors.textSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
+            AnimatedVisibility(
+                visible = !state.notice.isNullOrBlank(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                state.notice?.let { msg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .pressScale(pressedScale = 0.98f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                            .clickable { onClearNotice() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
             }
 
-            // Main content with Pull-to-Refresh
+            // 4. Main content with Pull-to-Refresh & smooth Grid/List AnimatedContent switch.
             PullToRefreshBox(
                 isRefreshing = state.isRefreshing,
                 onRefresh = onRefresh,
@@ -493,15 +543,22 @@ fun DriveBrowserScreen(
             ) {
                 when {
                     state.isLoading -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            item { ShimmerBox(Modifier.fillMaxWidth().height(72.dp)) }
-                            item { ShimmerBox(Modifier.fillMaxWidth().height(110.dp)) }
-                            item { ShimmerBox(Modifier.fillMaxWidth().height(110.dp)) }
+                            item(span = { GridItemSpan(2) }) {
+                                ShimmerBox(Modifier.fillMaxWidth().height(54.dp))
+                            }
+                            items(6) {
+                                ShimmerBox(Modifier.fillMaxWidth().height(168.dp))
+                            }
                         }
                     }
+
                     state.errorMessage != null -> {
                         Box(modifier = Modifier.padding(16.dp)) {
                             ErrorStateCard(
@@ -511,10 +568,11 @@ fun DriveBrowserScreen(
                             )
                         }
                     }
+
                     visibleFolders.isEmpty() && visibleFiles.isEmpty() -> {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 152.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (!isOnline) {
@@ -535,63 +593,116 @@ fun DriveBrowserScreen(
                             }
                         }
                     }
-                    state.viewMode == DriveViewMode.Grid -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (!isOnline) {
-                                item(span = { GridItemSpan(2) }) {
-                                    OfflineBanner(message = "Offline mode — browsing cached SQLite index.")
-                                }
-                            }
-                            items(visibleFolders, key = { "folder-${it.id}" }) { folder ->
-                                FolderCardGrid(
-                                    folder = folder,
-                                    onClick = { onOpenFolder(folder) },
-                                )
-                            }
-                            items(visibleFiles, key = { "file-${it.id}" }) { file ->
-                                FileCardGrid(
-                                    file = file,
-                                    imageLoader = imageLoader,
-                                    onClick = { onOpenMedia(file) },
-                                    onLongPress = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSelectFile(file)
-                                    },
-                                )
-                            }
-                        }
-                    }
+
                     else -> {
-                        LazyColumn(
+                        AnimatedContent(
+                            targetState = state.viewMode,
+                            transitionSpec = { DriveMotion.layoutSwitchTransform() },
+                            label = "drive-layout-switch",
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (!isOnline) {
-                                item {
-                                    OfflineBanner(message = "Offline mode — browsing cached SQLite index.")
+                        ) { mode ->
+                            if (mode == DriveViewMode.Grid) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 164.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (!isOnline) {
+                                        item(span = { GridItemSpan(2) }, key = "offline-banner") {
+                                            OfflineBanner(message = "Offline mode — browsing cached SQLite index.")
+                                        }
+                                    }
+                                    if (visibleFolders.isNotEmpty()) {
+                                        item(span = { GridItemSpan(2) }, key = "folders-section-label") {
+                                            SectionMicroHeader("FOLDERS")
+                                        }
+                                        items(visibleFolders, key = { "folder-${it.id}" }) { folder ->
+                                            FolderTile(
+                                                folder = folder,
+                                                onClick = { onOpenFolder(folder) },
+                                                modifier = Modifier.animateItem(),
+                                            )
+                                        }
+                                        if (visibleFiles.isNotEmpty()) {
+                                            item(span = { GridItemSpan(2) }, key = "files-section-label") {
+                                                SectionMicroHeader(
+                                                    title = "FILES",
+                                                    modifier = Modifier.padding(top = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    } else if (displayingSearch) {
+                                        item(span = { GridItemSpan(2) }, key = "search-count") {
+                                            SectionMicroHeader("${visibleFiles.size} RESULTS")
+                                        }
+                                    }
+                                    items(visibleFiles, key = { "file-${it.id}" }) { file ->
+                                        FileCardGrid(
+                                            file = file,
+                                            imageLoader = imageLoader,
+                                            onClick = { onOpenMedia(file) },
+                                            onMoreClick = { onSelectFile(file) },
+                                            onLongPress = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onSelectFile(file)
+                                            },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
                                 }
-                            }
-                            items(visibleFolders, key = { "folder-${it.id}" }) { folder ->
-                                FolderRowList(folder = folder, onClick = { onOpenFolder(folder) })
-                            }
-                            items(visibleFiles, key = { "file-${it.id}" }) { file ->
-                                FileRowList(
-                                    file = file,
-                                    imageLoader = imageLoader,
-                                    onClick = { onOpenMedia(file) },
-                                    onMoreClick = { onSelectFile(file) },
-                                    onLongPress = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSelectFile(file)
-                                    },
-                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 164.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (!isOnline) {
+                                        item(key = "offline-banner") {
+                                            Box(modifier = Modifier.padding(bottom = 4.dp)) {
+                                                OfflineBanner(message = "Offline mode — browsing cached SQLite index.")
+                                            }
+                                        }
+                                    }
+                                    if (visibleFolders.isNotEmpty()) {
+                                        item(key = "folders-section-label") {
+                                            SectionMicroHeader("FOLDERS")
+                                        }
+                                        items(visibleFolders, key = { "folder-${it.id}" }) { folder ->
+                                            FolderRowList(
+                                                folder = folder,
+                                                onClick = { onOpenFolder(folder) },
+                                                modifier = Modifier.animateItem(),
+                                            )
+                                        }
+                                        if (visibleFiles.isNotEmpty()) {
+                                            item(key = "files-section-label") {
+                                                SectionMicroHeader(
+                                                    title = "FILES",
+                                                    modifier = Modifier.padding(top = 8.dp),
+                                                )
+                                            }
+                                        }
+                                    } else if (displayingSearch) {
+                                        item(key = "search-count") {
+                                            SectionMicroHeader("${visibleFiles.size} RESULTS")
+                                        }
+                                    }
+                                    items(visibleFiles, key = { "file-${it.id}" }) { file ->
+                                        FileRowList(
+                                            file = file,
+                                            imageLoader = imageLoader,
+                                            onClick = { onOpenMedia(file) },
+                                            onMoreClick = { onSelectFile(file) },
+                                            onLongPress = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onSelectFile(file)
+                                            },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -599,18 +710,27 @@ fun DriveBrowserScreen(
             }
         }
 
-        // FAB positioned cleanly above the frosted floating pill bottom nav bar.
+        // Tactile squircle FAB positioned cleanly above the floating capsule nav bar.
         FloatingActionButton(
             onClick = { onCreateSheetVisible(true) },
-            containerColor = DriveTheme.colors.accent,
-            contentColor = DriveTheme.colors.onAccent,
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
             shape = RoundedCornerShape(18.dp),
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = if (colors.isLight) 6.dp else 4.dp,
+                pressedElevation = 2.dp,
+            ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 104.dp),
+                .navigationBarsPadding()
+                .padding(end = 20.dp, bottom = 92.dp)
+                .pressScale(pressedScale = 0.92f, hapticOnPress = true),
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Create or upload")
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Create or upload",
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 
@@ -650,6 +770,7 @@ fun DriveBrowserScreen(
         FileDetailsSheet(
             file = file,
             folderPath = DriveUiHelpers.formatBreadcrumbPath(state.breadcrumbs),
+            imageLoader = imageLoader,
             onDismiss = { onSelectFile(null) },
             onOpen = {
                 onSelectFile(null)
@@ -703,47 +824,83 @@ fun DriveBrowserScreen(
 }
 
 @Composable
-private fun HeaderIconButton(
+private fun ToolbarIconPill(
     icon: ImageVector,
     contentDescription: String,
-    tint: Color,
     onClick: () -> Unit,
 ) {
-    IconButton(
-        onClick = onClick,
+    val colors = DriveTheme.colors
+    Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(34.dp)
+            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
             .clip(CircleShape)
-            .background(DriveTheme.colors.surface)
-            .border(1.dp, DriveTheme.colors.border, CircleShape),
+            .background(colors.card)
+            .border(1.dp, colors.border, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
 @Composable
-private fun FolderCardGrid(folder: DriveFolderItem, onClick: () -> Unit) {
+private fun SectionMicroHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+        ),
+        color = DriveTheme.colors.textMuted,
+        modifier = modifier.padding(start = 2.dp, top = 4.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun FolderTile(
+    folder: DriveFolderItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DriveTheme.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(16.dp))
+            .pressScale(pressedScale = 0.965f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Folder,
-            contentDescription = null,
-            tint = DriveTheme.colors.accent,
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(19.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = folder.name,
-            style = MaterialTheme.typography.titleSmall,
-            color = DriveTheme.colors.textPrimary,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -756,112 +913,129 @@ private fun FileCardGrid(
     file: DriveFileItem,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
+    onMoreClick: () -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val visual = DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted)
-    val showThumb = !file.isEncrypted && visual.badge in setOf("IMAGE", "VIDEO")
+    val colors = DriveTheme.colors
+    val dateText = remember(file.updatedAtEpochSec) { Formatters.formatShortDate(file.updatedAtEpochSec) }
+    val metaText = remember(file.sizeBytes, dateText) {
+        if (dateText.isNotEmpty()) "${Formatters.formatBytes(file.sizeBytes)} · $dateText"
+        else Formatters.formatBytes(file.sizeBytes)
+    }
+
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.965f)
             .clip(RoundedCornerShape(16.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(16.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .padding(12.dp),
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
-        if (showThumb) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(visual.tint.copy(alpha = 0.12f))
-                    .border(1.dp, visual.tint.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(visual.icon, contentDescription = null, tint = visual.tint.copy(alpha = 0.55f), modifier = Modifier.size(26.dp))
-                AsyncImage(
-                    model = TelegramPreviewKey(fileId = file.id, mimeType = file.mimeType),
-                    imageLoader = imageLoader,
-                    contentDescription = file.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+        FilePreviewTile(
+            fileId = file.id,
+            fileName = file.name,
+            mimeType = file.mimeType,
+            isEncrypted = file.isEncrypted,
+            imageLoader = imageLoader,
+            cornerRadius = 0.dp,
+            hasManifest = file.hasManifest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.25f),
+        )
+        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (file.hasManifest) "SPLIT" else visual.badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    text = file.name,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .pressScale(pressedScale = 0.86f)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(visual.tint.copy(alpha = 0.14f))
-                        .border(1.dp, visual.tint.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(visual.icon, contentDescription = null, tint = visual.tint, modifier = Modifier.size(20.dp))
-                }
-                Text(
-                    text = if (file.hasManifest) "SPLIT" else visual.badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = visual.tint,
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "File options",
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = file.name,
-            style = MaterialTheme.typography.titleSmall,
-            color = DriveTheme.colors.textPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = Formatters.formatBytes(file.sizeBytes),
-            style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-            color = DriveTheme.colors.textMuted,
-        )
     }
 }
 
 @Composable
-private fun FolderRowList(folder: DriveFolderItem, onClick: () -> Unit) {
+private fun FolderRowList(
+    folder: DriveFolderItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DriveTheme.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .height(58.dp)
+            .pressScale(pressedScale = 0.975f)
             .clip(RoundedCornerShape(14.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Folder, contentDescription = null, tint = DriveTheme.colors.accent, modifier = Modifier.size(22.dp))
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(21.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = folder.name,
-            style = MaterialTheme.typography.titleSmall,
-            color = DriveTheme.colors.textPrimary,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DriveTheme.colors.textMuted, modifier = Modifier.size(18.dp))
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -873,54 +1047,70 @@ private fun FileRowList(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val visual = DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted)
-    val showThumb = !file.isEncrypted && visual.badge in setOf("IMAGE", "VIDEO")
+    val colors = DriveTheme.colors
+    val dateText = remember(file.updatedAtEpochSec) { Formatters.formatShortDate(file.updatedAtEpochSec) }
+    val metaText = remember(file.sizeBytes, dateText, file.hasManifest, file.isEncrypted) {
+        buildList {
+            add(Formatters.formatBytes(file.sizeBytes))
+            if (file.isEncrypted) add("TDV1")
+            if (file.hasManifest) add("Split")
+            if (dateText.isNotEmpty()) add(dateText)
+        }.joinToString(" · ")
+    }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .height(66.dp)
+            .pressScale(pressedScale = 0.975f)
             .clip(RoundedCornerShape(14.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(visual.tint.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(visual.icon, contentDescription = null, tint = visual.tint, modifier = Modifier.size(20.dp))
-            if (showThumb) {
-                AsyncImage(
-                    model = TelegramPreviewKey(fileId = file.id, mimeType = file.mimeType),
-                    imageLoader = imageLoader,
-                    contentDescription = file.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        FilePreviewTile(
+            fileId = file.id,
+            fileName = file.name,
+            mimeType = file.mimeType,
+            isEncrypted = file.isEncrypted,
+            imageLoader = imageLoader,
+            cornerRadius = 12.dp,
+            isCompact = true,
+            showExtensionPill = false,
+            modifier = Modifier.size(46.dp),
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = file.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = DriveTheme.colors.textPrimary,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "${Formatters.formatBytes(file.sizeBytes)} · ${if (file.hasManifest) "Split >2GB" else visual.badge}",
+                text = metaText,
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                color = DriveTheme.colors.textMuted,
+                color = if (file.isEncrypted) colors.success else colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onMoreClick) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = "File actions", tint = DriveTheme.colors.textSecondary)
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.pressScale(pressedScale = 0.88f),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "File actions",
+                tint = colors.textMuted,
+                modifier = Modifier.size(19.dp),
+            )
         }
     }
 }
@@ -933,26 +1123,50 @@ private fun CreateOrUploadSheet(
     onNewFolder: () -> Unit,
     onNewChannel: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Create or Upload", style = MaterialTheme.typography.titleMedium, color = DriveTheme.colors.textPrimary)
-            Spacer(modifier = Modifier.height(4.dp))
-            SheetActionRow(Icons.Rounded.UploadFile, "Upload Files", "Stream from device in 512 KiB chunks", DriveTheme.colors.accent, onUploadFiles)
-            SheetActionRow(Icons.Rounded.CreateNewFolder, "New Virtual Folder", "Organize files inside current space", DriveTheme.colors.textPrimary, onNewFolder)
-            SheetActionRow(Icons.Rounded.Add, "New Telegram Channel", "Create a private channel root", DriveTheme.colors.success, onNewChannel)
+            Text(
+                text = "Create or Upload",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            SheetActionRow(
+                icon = Icons.Rounded.UploadFile,
+                title = "Upload Files",
+                subtitle = "Stream from device in 512 KiB chunks",
+                tint = colors.accent,
+                onClick = onUploadFiles,
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.CreateNewFolder,
+                title = "New Virtual Folder",
+                subtitle = "Organize files inside current space",
+                tint = colors.textPrimary,
+                onClick = onNewFolder,
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.Add,
+                title = "New Telegram Channel",
+                subtitle = "Create a private channel storage root",
+                tint = colors.success,
+                onClick = onNewChannel,
+            )
         }
     }
 }
@@ -962,80 +1176,150 @@ private fun CreateOrUploadSheet(
 private fun FileDetailsSheet(
     file: DriveFileItem,
     folderPath: String,
+    imageLoader: ImageLoader,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val visual = DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted)
-    val canStreamOrPreview = visual.badge in setOf("VIDEO", "AUDIO", "IMAGE", "PDF")
+    val visual = remember(file.name, file.mimeType, file.isEncrypted, colors.isLight) {
+        DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted, colors.isLight)
+    }
+    val canStreamOrPreview = visual.category in setOf(
+        FileCategory.Video,
+        FileCategory.Audio,
+        FileCategory.Image,
+        FileCategory.Pdf,
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(visual.icon, contentDescription = null, tint = visual.tint, modifier = Modifier.size(26.dp))
+                FilePreviewTile(
+                    fileId = file.id,
+                    fileName = file.name,
+                    mimeType = file.mimeType,
+                    isEncrypted = file.isEncrypted,
+                    imageLoader = imageLoader,
+                    cornerRadius = 12.dp,
+                    isCompact = true,
+                    showExtensionPill = false,
+                    modifier = Modifier.size(52.dp),
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(file.name, style = MaterialTheme.typography.titleMedium, color = DriveTheme.colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         text = "${Formatters.formatBytes(file.sizeBytes)} · ${file.mimeType}",
                         style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                        color = DriveTheme.colors.textMuted,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Text("Path: $folderPath", style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.textSecondary)
-            Text(
-                text = if (file.hasManifest) "Multi-part manifest file (>2 GB split)" else "Synced on Telegram",
-                style = MaterialTheme.typography.labelSmall,
-                color = DriveTheme.colors.success,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.card)
+                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Path: $folderPath",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                Text(
+                    text = when {
+                        file.isEncrypted -> "End-to-end encrypted (TDV1 AES-256-GCM)"
+                        file.hasManifest -> "Multi-part manifest file (>2 GB split)"
+                        else -> "Synced on Telegram"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.success,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
             if (canStreamOrPreview) {
                 Button(
                     onClick = onOpen,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.success, contentColor = DriveTheme.colors.onAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .pressScale(pressedScale = 0.97f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.success,
+                        contentColor = colors.onAccent,
+                    ),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (visual.badge == "VIDEO" || visual.badge == "AUDIO") "Stream Now" else "Preview Now")
+                    Text(
+                        text = if (visual.category == FileCategory.Video || visual.category == FileCategory.Audio) {
+                            "Stream Now"
+                        } else {
+                            "Preview Now"
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
             Button(
                 onClick = onDownload,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DriveTheme.colors.accent, contentColor = DriveTheme.colors.onAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .pressScale(pressedScale = 0.97f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
+                ),
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Download to Device")
+                Text("Download to Device", fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(
                 onClick = onDelete,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, DriveTheme.colors.error.copy(alpha = 0.5f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DriveTheme.colors.error),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .pressScale(pressedScale = 0.97f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, colors.error.copy(alpha = 0.45f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
             ) {
                 Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Delete File")
+                Text("Delete File", fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -1051,41 +1335,89 @@ private fun AccountConnectionSheet(
     onReconnect: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = authState.account?.firstName ?: "Offline Workspace",
-                style = MaterialTheme.typography.titleMedium,
-                color = DriveTheme.colors.textPrimary,
-            )
-            authState.account?.username?.let {
-                Text("@$it", style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.accent)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = (authState.account?.firstName?.firstOrNull() ?: 'T').uppercase(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.accent,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = authState.account?.firstName ?: "Offline Workspace",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    val subtitle = when {
+                        authState.account?.username != null -> "@${authState.account.username}"
+                        authState.isConnected -> "Connected to Telegram"
+                        else -> "Offline cache mode"
+                    }
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (authState.isConnected) colors.success else colors.warning),
+                )
             }
-            SheetActionRow(Icons.Rounded.Settings, "Settings", "Theme, App Lock PIN, storage cache & account", DriveTheme.colors.accent, onOpenSettings)
+            Spacer(modifier = Modifier.height(2.dp))
             SheetActionRow(
-                Icons.Rounded.Security,
-                "SOCKS5 Proxy",
-                if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Disabled",
-                if (authState.proxy.isActive) DriveTheme.colors.success else DriveTheme.colors.textPrimary,
-                onOpenProxy,
+                icon = Icons.Rounded.Settings,
+                title = "Settings",
+                subtitle = "Theme, App Lock PIN, storage cache & account",
+                tint = colors.accent,
+                onClick = onOpenSettings,
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.Security,
+                title = "SOCKS5 Proxy",
+                subtitle = if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Disabled",
+                tint = if (authState.proxy.isActive) colors.success else colors.textPrimary,
+                onClick = onOpenProxy,
             )
             if (!authState.isConnected) {
-                SheetActionRow(Icons.Rounded.Search, "Reconnect to Telegram", "Retry MTProto session connection", DriveTheme.colors.accent, onReconnect)
+                SheetActionRow(
+                    icon = Icons.Rounded.Refresh,
+                    title = "Reconnect to Telegram",
+                    subtitle = "Retry MTProto session connection",
+                    tint = colors.accent,
+                    onClick = onReconnect,
+                )
             }
-            SheetActionRow(Icons.AutoMirrored.Rounded.Logout, "Sign Out", "Log out remotely and wipe local session", DriveTheme.colors.error, onSignOut)
+            SheetActionRow(
+                icon = Icons.AutoMirrored.Rounded.Logout,
+                title = "Sign Out",
+                subtitle = "Log out remotely and wipe local session",
+                tint = colors.error,
+                onClick = onSignOut,
+            )
         }
     }
 }
@@ -1098,22 +1430,48 @@ private fun SheetActionRow(
     tint: Color,
     onClick: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp))
+            .pressScale(pressedScale = 0.975f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = tint)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.textMuted)
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(tint.copy(alpha = if (colors.isLight) 0.11f else 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -1125,29 +1483,32 @@ private fun TextInputDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val colors = DriveTheme.colors
     var value by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DriveTheme.colors.surface,
-        title = { Text(title, color = DriveTheme.colors.textPrimary) },
+        containerColor = colors.surfaceElevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(title, color = colors.textPrimary) },
         text = {
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
-                placeholder = { Text(placeholder, color = DriveTheme.colors.textMuted) },
+                placeholder = { Text(placeholder, color = colors.textMuted) },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 colors = obsidianFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(value) }, enabled = value.trim().isNotEmpty()) {
-                Text(confirmLabel, color = DriveTheme.colors.accent)
+                Text(confirmLabel, color = colors.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = DriveTheme.colors.textSecondary)
+                Text("Cancel", color = colors.textSecondary)
             }
         },
     )
@@ -1160,28 +1521,30 @@ private fun DeleteFileDialog(
     onRemoveLocally: () -> Unit,
     onDeleteRemotely: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DriveTheme.colors.surface,
-        title = { Text("Delete \"${file.name}\"?", color = DriveTheme.colors.textPrimary) },
+        containerColor = colors.surfaceElevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Delete \"${file.name}\"?", color = colors.textPrimary) },
         text = {
             Text(
                 "Choose whether to remove this entry only from the local index or also delete the message on Telegram.",
-                color = DriveTheme.colors.textSecondary,
+                color = colors.textSecondary,
             )
         },
         confirmButton = {
             TextButton(onClick = onDeleteRemotely) {
-                Text("Delete from Telegram too", color = DriveTheme.colors.error)
+                Text("Delete from Telegram too", color = colors.error, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = onDismiss) {
-                    Text("Cancel", color = DriveTheme.colors.textSecondary)
+                    Text("Cancel", color = colors.textSecondary)
                 }
                 TextButton(onClick = onRemoveLocally) {
-                    Text("Local only", color = DriveTheme.colors.accent)
+                    Text("Local only", color = colors.accent)
                 }
             }
         },

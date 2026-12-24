@@ -1,5 +1,6 @@
 package com.mxxjid.telegramdrive.feature.media
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -29,10 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,21 +40,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
+import com.mxxjid.telegramdrive.ui.components.DriveMotion
 import com.mxxjid.telegramdrive.ui.components.EmptyStateCard
 import com.mxxjid.telegramdrive.ui.components.ErrorStateCard
 import com.mxxjid.telegramdrive.ui.components.ShimmerBox
+import com.mxxjid.telegramdrive.ui.components.pressScale
+import com.mxxjid.telegramdrive.ui.components.shimmerBrush
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 import com.mxxjid.telegramdrive.ui.util.Formatters
@@ -69,19 +79,27 @@ fun MediaTimelineScreen(
     onOpenMedia: (MediaViewerTarget) -> Unit,
     onOpenPhotoGallery: (List<MediaViewerTarget>, Int) -> Unit,
 ) {
-    val photoTargets = state.items.filter { it.isPhoto }.map { it.toViewerTarget() }
+    val colors = DriveTheme.colors
+    val photoTargets = remember(state.items) {
+        state.items.filter { it.isPhoto }.map { it.toViewerTarget() }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DriveTheme.colors.background)
+            .background(colors.background)
             .statusBarsPadding(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 14.dp, bottom = 10.dp),
+        ) {
             Text(
                 text = "Media",
-                style = MaterialTheme.typography.headlineSmall,
-                color = DriveTheme.colors.textPrimary,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
             )
             Spacer(modifier = Modifier.height(12.dp))
             Row(
@@ -91,27 +109,30 @@ fun MediaTimelineScreen(
                 MediaTabFilter.entries.forEach { filter ->
                     val selected = filter == state.filter
                     val bg by animateColorAsState(
-                        targetValue = if (selected) DriveTheme.colors.accent.copy(alpha = 0.16f) else DriveTheme.colors.card,
+                        targetValue = if (selected) colors.accent else colors.card,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                         label = "media-filter-bg",
                     )
-                    val border by animateColorAsState(
-                        targetValue = if (selected) DriveTheme.colors.accent.copy(alpha = 0.45f) else DriveTheme.colors.border,
+                    val borderColor by animateColorAsState(
+                        targetValue = if (selected) colors.accent else colors.border,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                         label = "media-filter-border",
                     )
                     Box(
                         modifier = Modifier
+                            .pressScale(pressedScale = 0.93f, hapticOnPress = true)
                             .clip(CircleShape)
                             .background(bg)
-                            .border(1.dp, border, CircleShape)
+                            .border(1.dp, borderColor, CircleShape)
                             .clickable { onSelectFilter(filter) }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
                         Text(
                             text = filter.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) DriveTheme.colors.accent else DriveTheme.colors.textSecondary,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) colors.onAccent else colors.textSecondary,
                         )
                     }
                 }
@@ -127,16 +148,17 @@ fun MediaTimelineScreen(
                 state.isLoading -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 112.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(12) {
+                        items(15) {
                             ShimmerBox(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(1f),
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp)),
                             )
                         }
                     }
@@ -172,53 +194,85 @@ fun MediaTimelineScreen(
                 }
 
                 else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 112.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    AnimatedContent(
+                        targetState = state.filter == MediaTabFilter.Audio,
+                        transitionSpec = { DriveMotion.layoutSwitchTransform() },
+                        label = "media-mode-switch",
                         modifier = Modifier.fillMaxSize(),
-                    ) {
-                        if (state.continueWatching.isNotEmpty() && state.filter != MediaTabFilter.Photos) {
-                            item(span = { GridItemSpan(3) }, key = "continue-watching-header") {
-                                Column(modifier = Modifier.padding(bottom = 14.dp)) {
-                                    Text(
-                                        text = "Continue Watching",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = DriveTheme.colors.textPrimary,
-                                        modifier = Modifier.padding(bottom = 10.dp),
+                    ) { isAudioMode ->
+                        if (isAudioMode) {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                items(state.items, key = { "audio-${it.id}" }) { item ->
+                                    AudioTrackCard(
+                                        item = item,
+                                        onClick = { onOpenMedia(item.toViewerTarget()) },
+                                        modifier = Modifier.animateItem(),
                                     )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        items(
-                                            state.continueWatching,
-                                            key = { "cw-${it.file.id}" },
-                                        ) { cwItem ->
-                                            ContinueWatchingCard(
-                                                item = cwItem,
-                                                imageLoader = imageLoader,
-                                                onClick = { onOpenMedia(cwItem.file.toViewerTarget()) },
+                                }
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 120.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                if (state.continueWatching.isNotEmpty() && state.filter != MediaTabFilter.Photos) {
+                                    item(span = { GridItemSpan(3) }, key = "continue-watching-header") {
+                                        Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                                            Text(
+                                                text = "CONTINUE WATCHING",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.textMuted,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            )
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                items(
+                                                    state.continueWatching,
+                                                    key = { "cw-${it.file.id}" },
+                                                ) { cwItem ->
+                                                    ContinueWatchingCard(
+                                                        item = cwItem,
+                                                        imageLoader = imageLoader,
+                                                        onClick = { onOpenMedia(cwItem.file.toViewerTarget()) },
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "ALL MEDIA",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.textMuted,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        items(state.items, key = { "media-${it.id}" }) { item ->
-                            MediaGridTile(
-                                item = item,
-                                imageLoader = imageLoader,
-                                onClick = {
-                                    if (item.isPhoto) {
-                                        val idx = photoTargets.indexOfFirst { it.fileId == item.id }.coerceAtLeast(0)
-                                        onOpenPhotoGallery(photoTargets, idx)
-                                    } else {
-                                        onOpenMedia(item.toViewerTarget())
-                                    }
-                                },
-                            )
+                                items(state.items, key = { "media-${it.id}" }) { item ->
+                                    MediaMosaicTile(
+                                        item = item,
+                                        imageLoader = imageLoader,
+                                        onClick = {
+                                            if (item.isPhoto) {
+                                                val idx = photoTargets.indexOfFirst { it.fileId == item.id }.coerceAtLeast(0)
+                                                onOpenPhotoGallery(photoTargets, idx)
+                                            } else {
+                                                onOpenMedia(item.toViewerTarget())
+                                            }
+                                        },
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -233,77 +287,79 @@ private fun ContinueWatchingCard(
     imageLoader: ImageLoader,
     onClick: () -> Unit,
 ) {
-    Column(
+    val colors = DriveTheme.colors
+    val context = LocalContext.current
+    var loaded by remember(item.file.id) { mutableStateOf(false) }
+
+    Box(
         modifier = Modifier
-            .width(190.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp))
+            .width(248.dp)
+            .aspectRatio(16f / 9f)
+            .pressScale(pressedScale = 0.96f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(102.dp)
-                .background(DriveTheme.colors.surface),
-        ) {
-            AsyncImage(
-                model = TelegramPreviewKey(fileId = item.file.id, mimeType = "image/jpeg"),
-                imageLoader = imageLoader,
-                contentDescription = item.file.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        if (!loaded) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
-                        ),
-                    ),
+                    .background(shimmerBrush()),
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.7f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Resume",
-                    tint = DriveTheme.colors.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            // Cyan resume progress bar overlay
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(DriveTheme.colors.border),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(item.progressFraction)
-                        .height(3.dp)
-                        .background(DriveTheme.colors.accent),
-                )
-            }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        val request = remember(item.file.id, context) {
+            ImageRequest.Builder(context)
+                .data(TelegramPreviewKey(fileId = item.file.id, mimeType = "image/jpeg"))
+                .crossfade(220)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            imageLoader = imageLoader,
+            contentDescription = item.file.name,
+            contentScale = ContentScale.Crop,
+            onState = { if (it is AsyncImagePainter.State.Success) loaded = true },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.56f))
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Resume",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
             Text(
                 text = item.file.name,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = DriveTheme.colors.textPrimary,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (item.remainingSeconds > 0L) {
                     "${Formatters.formatDuration(item.remainingSeconds)} left"
@@ -311,86 +367,174 @@ private fun ContinueWatchingCard(
                     "Resume ${Formatters.formatDuration(item.positionMs / 1000L)}"
                 },
                 style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                color = DriveTheme.colors.accent,
+                color = Color(0xFF7DD3FC),
+            )
+        }
+        // Thin Cyan progress bar pinned cleanly to bottom edge.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(Color.White.copy(alpha = 0.22f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(item.progressFraction)
+                    .height(3.dp)
+                    .background(colors.accent),
             )
         }
     }
 }
 
 @Composable
-private fun MediaGridTile(
+private fun MediaMosaicTile(
     item: MediaGridItem,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val accent = when {
-        item.isVideo -> DriveTheme.colors.accent
-        item.isAudio -> DriveTheme.colors.warning
-        else -> DriveTheme.colors.success
-    }
-    val fallbackIcon = when {
-        item.isVideo -> Icons.Rounded.Videocam
-        item.isAudio -> Icons.Rounded.AudioFile
-        else -> Icons.Rounded.Image
-    }
+    val colors = DriveTheme.colors
+    val context = LocalContext.current
+    var loaded by remember(item.id) { mutableStateOf(false) }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(DriveTheme.colors.card)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(10.dp))
+            .pressScale(pressedScale = 0.94f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.card)
             .clickable(onClick = onClick),
     ) {
-        Icon(
-            imageVector = fallbackIcon,
-            contentDescription = null,
-            tint = accent.copy(alpha = 0.45f),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(26.dp),
-        )
         if (!item.isAudio) {
+            if (!loaded) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(shimmerBrush()),
+                )
+            }
+            val request = remember(item.id, context) {
+                ImageRequest.Builder(context)
+                    .data(TelegramPreviewKey(fileId = item.id, mimeType = "image/jpeg"))
+                    .crossfade(220)
+                    .build()
+            }
             AsyncImage(
-                model = TelegramPreviewKey(fileId = item.id, mimeType = "image/jpeg"),
+                model = request,
                 imageLoader = imageLoader,
                 contentDescription = item.name,
                 contentScale = ContentScale.Crop,
+                onState = { if (it is AsyncImagePainter.State.Success) loaded = true },
                 modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.success.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AudioFile,
+                    contentDescription = null,
+                    tint = colors.success,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+
+        if (item.isVideo) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = Formatters.formatBytes(item.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioTrackCard(
+    item: MediaGridItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = DriveTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(66.dp)
+            .pressScale(pressedScale = 0.975f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.success.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AudioFile,
+                contentDescription = null,
+                tint = colors.success,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = Formatters.formatBytes(item.sizeBytes),
+                style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
+                color = colors.textMuted,
             )
         }
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
-                    ),
-                )
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(colors.accent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = Formatters.formatBytes(item.sizeBytes),
-                    style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                    color = DriveTheme.colors.textPrimary,
-                    maxLines = 1,
-                )
-                if (item.isVideo) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = DriveTheme.colors.accent,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Play audio",
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

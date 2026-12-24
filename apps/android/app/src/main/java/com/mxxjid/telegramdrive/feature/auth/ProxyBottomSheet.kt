@@ -59,8 +59,9 @@ fun Socks5ProxySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = DriveTheme.colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (DriveTheme.colors.isLight) 0.40f else 0.65f),
         dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
     ) {
         Column(
@@ -210,8 +211,9 @@ fun CustomApiCredentialsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DriveTheme.colors.surface.copy(alpha = 0.96f),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = DriveTheme.colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (DriveTheme.colors.isLight) 0.40f else 0.65f),
         dragHandle = { BottomSheetDefaults.DragHandle(color = DriveTheme.colors.border) },
     ) {
         Column(

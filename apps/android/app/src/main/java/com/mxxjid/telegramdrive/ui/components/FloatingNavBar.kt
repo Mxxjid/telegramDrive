@@ -1,9 +1,14 @@
 package com.mxxjid.telegramdrive.ui.components
 
-import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,15 +45,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
+import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 
 @Immutable
 enum class DriveTab(
@@ -64,77 +73,70 @@ enum class DriveTab(
 }
 
 /**
- * Frosted-glass floating pill navigation bar (the sole main-screen glass element per DESIGN.md).
+ * Flagship floating capsule navigation bar with sliding active pill indicator,
+ * spring icon scaling, haptic ticks, and live transfer counter badge.
  */
 @Composable
 fun FloatingNavBar(
     selectedTab: DriveTab,
     onTabSelected: (DriveTab) -> Unit,
     modifier: Modifier = Modifier,
+    activeTransferCount: Int = 0,
 ) {
+    val colors = DriveTheme.colors
     val tabs = DriveTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val haptics = LocalHapticFeedback.current
+
+    val shadowColor = if (colors.isLight) Color(0xFF0F172A).copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.65f)
+    val barBg = colors.surfaceElevated.copy(alpha = 0.94f)
+    val barBorder = if (colors.isLight) colors.border else colors.border.copy(alpha = 0.9f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(64.dp)
+                .shadow(
+                    elevation = if (colors.isLight) 14.dp else 18.dp,
+                    shape = CircleShape,
+                    ambientColor = shadowColor,
+                    spotColor = shadowColor,
+                )
                 .clip(CircleShape)
-                .border(width = 1.dp, color = DriveTheme.colors.border, shape = CircleShape),
+                .background(barBg)
+                .border(width = 1.dp, color = barBorder, shape = CircleShape),
         ) {
-            // Apply blur only on the backdrop layer so foreground icons and labels stay razor sharp.
-            val backdropModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier
-                    .matchParentSize()
-                    .blur(20.dp)
-            } else {
-                Modifier.matchParentSize()
-            }
-            Box(
-                modifier = backdropModifier.background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            DriveTheme.colors.surface.copy(alpha = 0.88f),
-                            DriveTheme.colors.surface.copy(alpha = 0.78f),
-                        ),
-                    ),
-                ),
-            )
-
             BoxWithConstraints(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(6.dp),
+                    .padding(5.dp),
             ) {
                 val slotWidth = maxWidth / tabs.size
                 val indicatorOffset by animateDpAsState(
                     targetValue = slotWidth * selectedIndex,
-                    animationSpec = spring(
-                        dampingRatio = 0.8f,
-                        stiffness = 400f,
-                    ),
+                    animationSpec = DriveMotion.TabIndicatorSpring,
                     label = "nav-pill-offset",
                 )
 
-                // Sliding active indicator capsule.
+                // Sliding active pill indicator.
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(DriveTheme.colors.accent.copy(alpha = 0.14f))
+                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.13f else 0.15f))
                         .border(
                             width = 1.dp,
-                            color = DriveTheme.colors.accent.copy(alpha = 0.28f),
+                            color = colors.accent.copy(alpha = if (colors.isLight) 0.24f else 0.28f),
                             shape = CircleShape,
                         ),
                 )
@@ -142,19 +144,26 @@ fun FloatingNavBar(
                 Row(modifier = Modifier.matchParentSize()) {
                     tabs.forEach { tab ->
                         val isSelected = tab == selectedTab
+                        val interactionSource = remember { MutableInteractionSource() }
                         val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) DriveTheme.colors.accent else DriveTheme.colors.textMuted,
+                            targetValue = if (isSelected) colors.accent else colors.textMuted,
                             animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                             label = "nav-item-color",
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.09f else 1f,
+                            animationSpec = DriveMotion.SnappySpring,
+                            label = "nav-icon-scale",
                         )
 
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .pressScale(interactionSource = interactionSource, pressedScale = 0.93f)
                                 .clip(CircleShape)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = interactionSource,
                                     indication = null,
                                 ) {
                                     if (!isSelected) {
@@ -165,15 +174,55 @@ fun FloatingNavBar(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                tint = contentColor,
-                                modifier = Modifier.size(21.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = contentColor,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        },
+                                )
+                                if (tab == DriveTab.Transfers) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = activeTransferCount > 0,
+                                        enter = fadeIn() + scaleIn(initialScale = 0.5f),
+                                        exit = fadeOut() + scaleOut(targetScale = 0.5f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 9.dp, y = (-4).dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .height(16.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent)
+                                                .border(1.5.dp, colors.surfaceElevated, CircleShape)
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (activeTransferCount > 9) "9+" else activeTransferCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle).copy(
+                                                    fontSize = 9.sp,
+                                                    lineHeight = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                                color = colors.onAccent,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
                                 text = tab.label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
                                 color = contentColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

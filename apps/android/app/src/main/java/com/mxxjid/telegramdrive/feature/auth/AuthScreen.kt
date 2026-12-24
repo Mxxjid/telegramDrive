@@ -1,11 +1,14 @@
 package com.mxxjid.telegramdrive.feature.auth
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +62,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mxxjid.telegramdrive.ui.components.DriveMotion
+import com.mxxjid.telegramdrive.ui.components.pressScale
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 
@@ -80,19 +86,25 @@ fun AuthScreen(
     onSaveCustomApi: (String, String) -> Unit,
     onBrowseOffline: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     val needsCustomApi = !state.hasBuiltInCredentials && state.customApiIdInput.isBlank()
+    val stepIndex = when (state.step) {
+        is AuthStep.Phone -> 0
+        is AuthStep.Code -> 1
+        is AuthStep.Password -> 2
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DriveTheme.colors.background)
+            .background(colors.background)
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        DriveTheme.colors.accent.copy(alpha = 0.14f),
+                        colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.15f),
                         Color.Transparent,
                     ),
-                    radius = 900f,
+                    radius = 860f,
                 ),
             )
             .statusBarsPadding()
@@ -105,25 +117,28 @@ fun AuthScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
-            // Top bar with optional back arrow and SOCKS5 Proxy pill chip.
+            // Top bar with back button and refined SOCKS5 Proxy chip.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.step !is AuthStep.Phone) {
-                    IconButton(
-                        onClick = onBackToPhone,
+                    Box(
                         modifier = Modifier
                             .size(40.dp)
+                            .pressScale(pressedScale = 0.90f, hapticOnPress = true)
                             .clip(CircleShape)
-                            .background(DriveTheme.colors.surface)
-                            .border(1.dp, DriveTheme.colors.border, CircleShape),
+                            .background(colors.card)
+                            .border(1.dp, colors.border, CircleShape)
+                            .clickable(onClick = onBackToPhone),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Change number",
-                            tint = DriveTheme.colors.textPrimary,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 } else {
@@ -136,26 +151,63 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(42.dp))
+            Spacer(modifier = Modifier.height(38.dp))
 
-            // Brand emblem.
+            // Geometric brand mark with subtle Cyan glow.
             Box(
                 modifier = Modifier
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(DriveTheme.colors.card)
-                    .border(1.dp, DriveTheme.colors.accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                colors.accent.copy(alpha = if (colors.isLight) 0.18f else 0.24f),
+                                colors.card,
+                            ),
+                        ),
+                    )
+                    .border(1.dp, colors.accent.copy(alpha = 0.40f), RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CloudQueue,
                     contentDescription = null,
-                    tint = DriveTheme.colors.accent,
-                    modifier = Modifier.size(30.dp),
+                    tint = colors.accent,
+                    modifier = Modifier.size(32.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Smooth step-progress pills.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(3) { idx ->
+                    val active = idx == stepIndex
+                    val completed = idx < stepIndex
+                    val width by animateDpAsState(
+                        targetValue = if (active) 28.dp else 8.dp,
+                        animationSpec = DriveMotion.TabIndicatorSpring,
+                        label = "auth-step-pill-w",
+                    )
+                    val color by animateColorAsState(
+                        targetValue = when {
+                            active -> colors.accent
+                            completed -> colors.success
+                            else -> colors.border
+                        },
+                        label = "auth-step-pill-c",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(5.dp)
+                            .width(width)
+                            .clip(CircleShape)
+                            .background(color),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             AnimatedContent(
                 targetState = state.step,
@@ -202,14 +254,16 @@ fun AuthScreen(
             Spacer(modifier = Modifier.weight(1f, fill = true))
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Secondary actions & discreet advanced API credentials link.
             if (state.hasSavedSession) {
                 OutlinedButton(
                     onClick = onBrowseOffline,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, DriveTheme.colors.border),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DriveTheme.colors.textPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .pressScale(pressedScale = 0.97f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colors.border),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
                 ) {
                     Text("Browse cached files offline")
                 }
@@ -219,11 +273,14 @@ fun AuthScreen(
             if (needsCustomApi) {
                 Button(
                     onClick = onOpenCustomApi,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .pressScale(pressedScale = 0.97f),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = DriveTheme.colors.warning.copy(alpha = 0.16f),
-                        contentColor = DriveTheme.colors.warning,
+                        containerColor = colors.warning.copy(alpha = if (colors.isLight) 0.14f else 0.16f),
+                        contentColor = colors.warning,
                     ),
                 ) {
                     Icon(
@@ -232,17 +289,18 @@ fun AuthScreen(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Configure Custom API Credentials")
+                    Text("Configure Custom API Credentials", fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 Text(
                     text = "Custom API Credentials",
                     style = MaterialTheme.typography.bodySmall,
-                    color = DriveTheme.colors.textMuted,
+                    color = colors.textMuted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .pressScale(pressedScale = 0.97f)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onOpenCustomApi() }
                         .padding(vertical = 10.dp),
                 )
@@ -271,6 +329,49 @@ fun AuthScreen(
 }
 
 @Composable
+private fun AuthPrimaryButton(
+    label: String,
+    isBusy: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = DriveTheme.colors
+    Button(
+        onClick = onClick,
+        enabled = !isBusy,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .pressScale(enabled = !isBusy, pressedScale = 0.97f, hapticOnPress = true),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
+        ),
+    ) {
+        AnimatedContent(
+            targetState = isBusy,
+            label = "auth-btn-content",
+        ) { loading ->
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.onAccent,
+                )
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onAccent,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PhoneStep(
     phone: String,
     isBusy: Boolean,
@@ -280,22 +381,23 @@ private fun PhoneStep(
     onContinue: () -> Unit,
     onOpenCustomApi: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(
             text = "Sign in to Telegram",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = DriveTheme.colors.textPrimary,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = colors.textPrimary,
         )
         Text(
             text = "Your cloud files live securely in your own Telegram account — zero third-party storage.",
             style = MaterialTheme.typography.bodyMedium,
-            color = DriveTheme.colors.textSecondary,
+            color = colors.textSecondary,
         )
         if (needsCustomApi) {
             Text(
                 text = "This build has no bundled API keys. Tap below to supply your own from my.telegram.org.",
                 style = MaterialTheme.typography.bodySmall,
-                color = DriveTheme.colors.warning,
+                color = colors.warning,
                 modifier = Modifier.clickable { onOpenCustomApi() },
             )
         }
@@ -306,7 +408,7 @@ private fun PhoneStep(
             value = phone,
             onValueChange = onPhoneChanged,
             label = { Text("Phone number") },
-            placeholder = { Text("+1 555 010 9988", color = DriveTheme.colors.textMuted) },
+            placeholder = { Text("+1 555 010 9988", color = colors.textMuted) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             textStyle = MaterialTheme.typography.titleMedium.merge(TabularNumStyle),
@@ -316,31 +418,10 @@ private fun PhoneStep(
         )
 
         if (!errorMessage.isNullOrBlank()) {
-            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.error)
+            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = colors.error)
         }
 
-        Button(
-            onClick = onContinue,
-            enabled = !isBusy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DriveTheme.colors.accent,
-                contentColor = DriveTheme.colors.onAccent,
-            ),
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = DriveTheme.colors.onAccent,
-                )
-            } else {
-                Text("Continue", style = MaterialTheme.typography.titleSmall.copy(color = DriveTheme.colors.onAccent))
-            }
-        }
+        AuthPrimaryButton(label = "Continue", isBusy = isBusy, onClick = onContinue)
     }
 }
 
@@ -354,16 +435,17 @@ private fun CodeStep(
     onSubmit: () -> Unit,
     onChangeNumber: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(
             text = "Verification Code",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = DriveTheme.colors.textPrimary,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = colors.textPrimary,
         )
         Text(
             text = "Enter the verification code sent to your Telegram app for $phone.",
             style = MaterialTheme.typography.bodyMedium,
-            color = DriveTheme.colors.textSecondary,
+            color = colors.textSecondary,
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -372,7 +454,7 @@ private fun CodeStep(
             value = code,
             onValueChange = onCodeChanged,
             label = { Text("Login code") },
-            placeholder = { Text("12345", color = DriveTheme.colors.textMuted) },
+            placeholder = { Text("12345", color = colors.textMuted) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             textStyle = MaterialTheme.typography.headlineSmall.merge(TabularNumStyle),
@@ -382,34 +464,18 @@ private fun CodeStep(
         )
 
         if (!errorMessage.isNullOrBlank()) {
-            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.error)
+            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = colors.error)
         }
 
-        Button(
-            onClick = onSubmit,
-            enabled = !isBusy,
+        AuthPrimaryButton(label = "Verify Code", isBusy = isBusy, onClick = onSubmit)
+
+        TextButton(
+            onClick = onChangeNumber,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DriveTheme.colors.accent,
-                contentColor = DriveTheme.colors.onAccent,
-            ),
+                .align(Alignment.CenterHorizontally)
+                .pressScale(pressedScale = 0.94f),
         ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = DriveTheme.colors.onAccent,
-                )
-            } else {
-                Text("Verify Code", style = MaterialTheme.typography.titleSmall.copy(color = DriveTheme.colors.onAccent))
-            }
-        }
-
-        TextButton(onClick = onChangeNumber, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Change phone number", color = DriveTheme.colors.textSecondary)
+            Text("Change phone number", color = colors.textSecondary)
         }
     }
 }
@@ -425,14 +491,15 @@ private fun PasswordStep(
     onToggleVisibility: () -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val colors = DriveTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Lock, contentDescription = null, tint = DriveTheme.colors.accent, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Lock, contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Two-Step Password",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = DriveTheme.colors.textPrimary,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
             )
         }
         Text(
@@ -442,7 +509,7 @@ private fun PasswordStep(
                 "Enter your Telegram cloud password to finish signing in."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = DriveTheme.colors.textSecondary,
+            color = colors.textSecondary,
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -458,7 +525,7 @@ private fun PasswordStep(
                     Icon(
                         imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = "Toggle password visibility",
-                        tint = DriveTheme.colors.textSecondary,
+                        tint = colors.textSecondary,
                     )
                 }
             },
@@ -468,31 +535,10 @@ private fun PasswordStep(
         )
 
         if (!errorMessage.isNullOrBlank()) {
-            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = DriveTheme.colors.error)
+            Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = colors.error)
         }
 
-        Button(
-            onClick = onSubmit,
-            enabled = !isBusy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DriveTheme.colors.accent,
-                contentColor = DriveTheme.colors.onAccent,
-            ),
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = DriveTheme.colors.onAccent,
-                )
-            } else {
-                Text("Unlock Account", style = MaterialTheme.typography.titleSmall.copy(color = DriveTheme.colors.onAccent))
-            }
-        }
+        AuthPrimaryButton(label = "Unlock Account", isBusy = isBusy, onClick = onSubmit)
     }
 }
 
@@ -501,15 +547,17 @@ private fun ProxyStatusChip(
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    val dotColor = if (active) DriveTheme.colors.success else DriveTheme.colors.textMuted
+    val colors = DriveTheme.colors
+    val dotColor = if (active) colors.success else colors.textMuted
     val label = if (active) "SOCKS5 Active" else "Proxy Off"
     Row(
         modifier = Modifier
+            .pressScale(pressedScale = 0.93f, hapticOnPress = true)
             .clip(CircleShape)
-            .background(DriveTheme.colors.surface)
+            .background(colors.card)
             .border(
                 width = 1.dp,
-                color = if (active) DriveTheme.colors.success.copy(alpha = 0.45f) else DriveTheme.colors.border,
+                color = if (active) colors.success.copy(alpha = 0.45f) else colors.border,
                 shape = CircleShape,
             )
             .clickable(onClick = onClick)
@@ -525,8 +573,8 @@ private fun ProxyStatusChip(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) DriveTheme.colors.success else DriveTheme.colors.textSecondary,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (active) colors.success else colors.textSecondary,
         )
     }
 }

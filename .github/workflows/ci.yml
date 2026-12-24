@@ -92,12 +92,33 @@ jobs:
           cargo ndk --platform 26 -t arm64-v8a -o apps/android/app/src/main/jniLibs \
             build -p drive-ffi --lib --release
 
-      - name: Test and assemble Android debug APK
-        run: gradle -p apps/android :app:testDebugUnitTest :app:assembleDebug
+      - name: Decode optional release signing keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > apps/android/ci-signing.p12
+            echo "Configured persistent release signing keystore."
+          else
+            echo "No ANDROID_KEYSTORE_B64 set — falling back cleanly to debug signing config."
+          fi
 
-      - name: Upload debug APK artifact
+      - name: Test and assemble Android R8 release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle -p apps/android :app:testDebugUnitTest :app:assembleRelease
+          ls -lh apps/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f apps/android/ci-signing.p12
+
+      - name: Upload R8 release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: telegram-drive-android-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          name: telegram-drive-android-release-apk
+          path: apps/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

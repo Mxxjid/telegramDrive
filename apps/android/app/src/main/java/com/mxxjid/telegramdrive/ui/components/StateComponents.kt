@@ -1,10 +1,5 @@
 package com.mxxjid.telegramdrive.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,11 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -48,28 +41,10 @@ import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmer-offset",
-    )
-    val startColor = DriveTheme.colors.card
-    val midColor = DriveTheme.colors.surface
-    val brush = Brush.horizontalGradient(
-        colors = listOf(startColor, midColor, startColor),
-        startX = -200f + translate * 800f,
-        endX = 200f + translate * 800f,
-    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(brush)
-            .border(1.dp, DriveTheme.colors.border, RoundedCornerShape(14.dp)),
+            .background(shimmerBrush()),
     )
 }
 

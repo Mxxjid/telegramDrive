@@ -52,15 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.mxxjid.telegramdrive.di.AppContainer
 import com.mxxjid.telegramdrive.feature.player.MediaViewerTarget
 import com.mxxjid.telegramdrive.ui.components.ErrorStateCard
-import com.mxxjid.telegramdrive.ui.theme.ElectricCyan
-import com.mxxjid.telegramdrive.ui.theme.ElevatedCard
-import com.mxxjid.telegramdrive.ui.theme.EmeraldSuccess
-import com.mxxjid.telegramdrive.ui.theme.HairlineBorder
-import com.mxxjid.telegramdrive.ui.theme.InteractiveSurface
-import com.mxxjid.telegramdrive.ui.theme.ObsidianBase
+import com.mxxjid.telegramdrive.ui.components.pressScale
+import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
-import com.mxxjid.telegramdrive.ui.theme.TextPrimary
-import com.mxxjid.telegramdrive.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -143,10 +137,12 @@ fun PdfViewerScreen(
 
     BackHandler { onClose() }
 
+    val colors = DriveTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBase)
+            .background(colors.background)
             .statusBarsPadding(),
     ) {
         Row(
@@ -159,18 +155,19 @@ fun PdfViewerScreen(
                 onClick = onClose,
                 modifier = Modifier
                     .size(40.dp)
+                    .pressScale(pressedScale = 0.90f, hapticOnPress = true)
                     .clip(CircleShape)
-                    .background(InteractiveSurface)
-                    .border(1.dp, HairlineBorder, CircleShape),
+                    .background(colors.card)
+                    .border(1.dp, colors.border, CircleShape),
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = target.name,
                     style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
+                    color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -181,13 +178,13 @@ fun PdfViewerScreen(
                     Text(
                         text = if (pageCount > 0) "$pageCount pages" else "Loading document…",
                         style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                        color = TextSecondary,
+                        color = colors.textSecondary,
                     )
                     if (target.isEncrypted) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = "Encrypted",
-                            tint = EmeraldSuccess,
+                            tint = colors.success,
                             modifier = Modifier.size(12.dp),
                         )
                     }
@@ -198,7 +195,7 @@ fun PdfViewerScreen(
         when {
             isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp)
+                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp)
                 }
             }
 
@@ -238,6 +235,7 @@ private fun PdfPageCard(
     pageIndex: Int,
     renderMutex: Mutex,
 ) {
+    val colors = DriveTheme.colors
     val bitmap by produceState<Bitmap?>(initialValue = null, session, pageIndex) {
         value = withContext(Dispatchers.IO) {
             renderMutex.withLock {
@@ -260,8 +258,8 @@ private fun PdfPageCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(ElevatedCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp)),
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         val rendered = bitmap
@@ -277,11 +275,11 @@ private fun PdfPageCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(260.dp)
-                    .background(Color.White.copy(alpha = 0.04f)),
+                    .background(colors.surface),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
-                    color = ElectricCyan,
+                    color = colors.accent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(24.dp),
                 )

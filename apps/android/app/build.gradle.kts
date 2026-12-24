@@ -20,9 +20,30 @@ android {
         }
     }
 
+    val releaseKeystoreFile = rootProject.file("ci-signing.p12")
+    val hasReleaseKeystore = releaseKeystoreFile.exists()
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storeType = "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -76,7 +97,7 @@ dependencies {
     // Explicit @aar is mandatory so libjnidispatch.so is bundled for UniFFI.
     implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
 
-    // Prepared for Phase 4 thumbnails and Phase 5 streaming playback.
+    // Phase 4 thumbnails and Phase 5 streaming playback.
     implementation(libs.coil.compose)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)

@@ -8,6 +8,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -332,6 +338,12 @@ private fun TelegramDriveRoot(
                 showSettings = true
             }
 
+            val activeTransferCount = transfers.count {
+                it.status == TransferState.Running ||
+                    it.status == TransferState.Queued ||
+                    it.status == TransferState.RateLimited
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -340,6 +352,10 @@ private fun TelegramDriveRoot(
                 NavHost(
                     navController = navController,
                     startDestination = DriveTab.Drive.route,
+                    enterTransition = { fadeIn(animationSpec = tween(180)) },
+                    exitTransition = { fadeOut(animationSpec = tween(180)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(180)) },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     composable(DriveTab.Drive.route) {
@@ -405,6 +421,7 @@ private fun TelegramDriveRoot(
                             onCancel = transferCoordinator::cancel,
                             onClearCompleted = transferCoordinator::clearCompleted,
                             onClearNotice = transferCoordinator::clearNotice,
+                            onPauseAll = transferCoordinator::pauseAllActive,
                         )
                     }
                     composable(DriveTab.Vault.route) {
@@ -429,6 +446,7 @@ private fun TelegramDriveRoot(
 
                 FloatingNavBar(
                     selectedTab = selectedTab,
+                    activeTransferCount = activeTransferCount,
                     onTabSelected = { tab ->
                         if (tab == DriveTab.Media) {
                             mediaViewModel.load(showSpinner = false)
@@ -446,7 +464,11 @@ private fun TelegramDriveRoot(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
-                if (showSettings) {
+                AnimatedVisibility(
+                    visible = showSettings,
+                    enter = fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 5 },
+                    exit = fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { it / 5 },
+                ) {
                     SettingsScreen(
                         settings = settingsState,
                         prefs = prefs,

@@ -1,9 +1,15 @@
 package com.mxxjid.telegramdrive.ui.util
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object Formatters {
     private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB", "PB")
+    private val SHORT_DATE_FMT = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+    private val SHORT_DATE_YEAR_FMT = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
     fun formatBytes(bytes: Long): String {
         val safe = bytes.coerceAtLeast(0L)
@@ -31,6 +37,17 @@ object Formatters {
             String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
         } else {
             String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    fun formatShortDate(epochSec: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+        if (epochSec <= 0L) return ""
+        val date = Instant.ofEpochSecond(epochSec).atZone(zoneId).toLocalDate()
+        val currentYear = LocalDate.now(zoneId).year
+        return if (date.year == currentYear) {
+            date.format(SHORT_DATE_FMT)
+        } else {
+            date.format(SHORT_DATE_YEAR_FMT)
         }
     }
 }
