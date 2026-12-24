@@ -516,7 +516,7 @@ private fun MediaSegmentedFilter(
     onSelect: (MediaTabFilter) -> Unit,
 ) {
     val colors = DriveTheme.colors
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
     val options = remember {
         listOf(
             MediaTabFilter.All,
@@ -569,7 +569,7 @@ private fun MediaSegmentedFilter(
                             indication = null,
                         ) {
                             if (!isSelected) {
-                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                haptics.tick()
                             }
                             onSelect(option)
                         },
@@ -578,7 +578,7 @@ private fun MediaSegmentedFilter(
                     Text(
                         text = option.label,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                         ),
                         color = textColor,
                         maxLines = 1,

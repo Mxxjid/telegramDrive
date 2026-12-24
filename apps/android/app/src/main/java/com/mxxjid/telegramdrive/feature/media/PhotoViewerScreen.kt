@@ -81,12 +81,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import com.mxxjid.telegramdrive.ui.components.LocalAppHaptics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +133,7 @@ fun PhotoViewerScreen(
     container: AppContainer,
     onClose: () -> Unit,
     onDownloadPhoto: ((MediaViewerTarget) -> Unit)? = null,
+    onMovePhoto: ((MediaViewerTarget) -> Unit)? = null,
     onDeletePhoto: ((MediaViewerTarget, Boolean) -> Unit)? = null,
 ) {
     if (photos.isEmpty()) {
@@ -141,7 +142,7 @@ fun PhotoViewerScreen(
     }
     val context = LocalContext.current
     val view = LocalView.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAppHaptics.current
     val scope = rememberCoroutineScope()
 
     val safeIndex = initialIndex.coerceIn(0, photos.lastIndex)
@@ -424,7 +425,7 @@ fun PhotoViewerScreen(
                                         shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics.tick()
                                         scope.launch { pagerState.animateScrollToPage(idx) }
                                     },
                                 contentAlignment = Alignment.Center,
@@ -525,28 +526,49 @@ fun PhotoViewerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(bottom = 22.dp),
             ) {
                 Text(
                     text = "Photo Details",
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.textPrimary,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.card)
-                        .border(0.5.dp, colors.border, RoundedCornerShape(16.dp)),
-                ) {
-                    InfoRow("Name", Formatters.cleanDisplayName(current.name))
-                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f), thickness = 0.5.dp)
-                    InfoRow("Format", current.mimeType.ifBlank { "image/*" })
-                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f), thickness = 0.5.dp)
-                    InfoRow("Size", Formatters.formatBytes(current.sizeBytes), tabular = true)
-                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f), thickness = 0.5.dp)
-                    InfoRow("Storage", if (current.isEncrypted) "Encrypted Vault (TDV1)" else "Telegram Cloud")
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                InfoRow("Name", Formatters.cleanDisplayName(current.name))
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                InfoRow("Format", current.mimeType.ifBlank { "image/*" })
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                InfoRow("Size", Formatters.formatBytes(current.sizeBytes), tabular = true)
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                InfoRow("Storage", if (current.isEncrypted) "Encrypted Vault (TDV1)" else "Telegram Cloud")
+                if (onMovePhoto != null && !current.isEncrypted) {
+                    HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .pressScale(pressedScale = 0.985f)
+                            .clickable {
+                                haptics.tap()
+                                showInfoSheet = false
+                                onMovePhoto(current)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "Move to folder",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.accent,
+                        )
+                    }
                 }
             }
         }

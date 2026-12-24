@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drive_core::{
-    current_timestamp_secs, AppCredentials, AuthState, ClientConfig, ContinueWatchingEntry,
-    Database, DriveChannel, DriveError, FileNode, FileSortField, FolderNode, GrammersGateway,
-    MediaFilter, MediaStreamReader, PlaybackPosition, ProxyConfig, SchedulerConfig, SortOrder,
-    StorageSource, SyncEngine, TelegramClient, TelegramGateway, TransferDirection, TransferEvent,
-    TransferScheduler, TransferStatus, TransferTask, VaultSession, VaultStatus,
-    DEFAULT_MAX_PART_BYTES,
+    current_timestamp_secs, encode_vault_caption, update_caption_virtual_path, AppCredentials,
+    AuthState, ClientConfig, ContinueWatchingEntry, Database, DriveChannel, DriveError, FileNode,
+    FileSortField, FolderNode, GrammersGateway, MediaFilter, MediaStreamReader, PlaybackPosition,
+    ProxyConfig, SchedulerConfig, SortOrder, StorageSource, SyncEngine, TelegramClient,
+    TelegramGateway, TransferDirection, TransferEvent, TransferScheduler, TransferStatus,
+    TransferTask, VaultCaptionMeta, VaultSession, VaultStatus, DEFAULT_MAX_PART_BYTES,
 };
 use thiserror::Error;
 use tokio::sync::{watch, RwLock};
@@ -744,6 +744,12 @@ impl DriveEngine {
         Ok(folders.into_iter().map(Into::into).collect())
     }
 
+    /// Lists all virtual folders across the full hierarchy for move/picker UIs.
+    pub fn list_all_folders(&self) -> Result<Vec<FfiFolderNode>, FfiDriveError> {
+        let folders = self.db.list_all_folders()?;
+        Ok(folders.into_iter().map(Into::into).collect())
+    }
+
     /// Resolves breadcrumb folders from root down to `folder_id`.
     pub fn get_folder_breadcrumbs(
         &self,
@@ -1040,6 +1046,61 @@ impl DriveEngine {
         }
 
         Ok(self.db.delete_file(&file_id)?)
+    }
+
+    /// Moves a file into `target_folder_id` (or root when `None`), updating SQLite immediately
+    /// and best-effort syncing the Telegram `[td:path=...]` caption while preserving Vault tags.
+    pub async fn move_file(
+        &self,
+        file_id: String,
+        target_folder_id: Option<String>,
+    ) -> Result<FfiFileNode, FfiDriveError> {
+        let moved = self.db.move_file(&file_id, target_folder_id.as_deref())?;
+
+        let virtual_path = match moved.folder_id.as_deref() {
+            Some(fid) => self.db.resolve_folder_path(fid).ok().and_then(|crumbs| {
+                if crumbs.is_empty() {
+                    None
+                } else {
+                    Some(format!(
+                        "/{}",
+                        crumbs
+                            .into_iter()
+                            .map(|f| f.name)
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    ))
+                }
+            }),
+            None => None,
+        };
+
+        let new_caption = if moved.is_encrypted {
+            Some(encode_vault_caption(
+                None,
+                virtual_path.as_deref(),
+                &VaultCaptionMeta {
+                    original_size: moved.size_bytes,
+                    mime_type: moved.mime_type.clone(),
+                    original_name: moved.name.clone(),
+                },
+            ))
+        } else {
+            update_caption_virtual_path(None, virtual_path.as_deref())
+        };
+
+        if let Some(live) = self.live.read().await.as_ref() {
+            let _ = live
+                .gateway
+                .update_message_caption(
+                    moved.telegram_chat_id,
+                    moved.telegram_message_id,
+                    new_caption.as_deref(),
+                )
+                .await;
+        }
+
+        Ok(moved.into())
     }
 
     /// Lists owned/administrated Telegram channels usable as Drive storage roots.

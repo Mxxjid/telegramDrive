@@ -80,11 +80,13 @@ data class DriveUiState(
     val currentFolderId: String? = null,
     val breadcrumbs: List<DriveFolderItem> = emptyList(),
     val folders: List<DriveFolderItem> = emptyList(),
+    val allFolders: List<DriveFolderItem> = emptyList(),
     val files: List<DriveFileItem> = emptyList(),
     val isSearchExpanded: Boolean = false,
     val searchQuery: String = "",
     val searchResults: List<DriveFileItem> = emptyList(),
     val selectedFileForSheet: DriveFileItem? = null,
+    val filePendingMove: DriveFileItem? = null,
     val filePendingDelete: DriveFileItem? = null,
     val showCreateSheet: Boolean = false,
     val showNewFolderDialog: Boolean = false,
@@ -257,6 +259,7 @@ class DriveViewModel(
                     )
                 }
                 loadDirectoryInternal(engine, state.currentFolderId, showSpinner = false)
+                loadAllFolders()
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -343,6 +346,62 @@ class DriveViewModel(
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(notice = err.message ?: "Failed to delete file") }
+            }
+        }
+    }
+
+    fun loadAllFolders() {
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrNull() ?: return@launch
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.listAllFolders().map {
+                        DriveFolderItem(
+                            id = it.id,
+                            name = it.name,
+                            parentId = it.parentId,
+                            source = it.source,
+                        )
+                    }
+                }
+            }.onSuccess { all ->
+                _uiState.update { it.copy(allFolders = all) }
+            }
+        }
+    }
+
+    fun openMoveSheet(file: DriveFileItem) {
+        _uiState.update { it.copy(selectedFileForSheet = null, filePendingMove = file) }
+        loadAllFolders()
+    }
+
+    fun dismissMoveSheet() {
+        _uiState.update { it.copy(filePendingMove = null) }
+    }
+
+    fun moveFile(file: DriveFileItem, targetFolderId: String?, onMoved: ((String) -> Unit)? = null) {
+        _uiState.update { it.copy(filePendingMove = null, selectedFileForSheet = null) }
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrNull() ?: return@launch
+            val destinationLabel = if (targetFolderId == null) {
+                "Drive"
+            } else {
+                _uiState.value.allFolders.firstOrNull { it.id == targetFolderId }?.name ?: "Folder"
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.moveFile(file.id, targetFolderId)
+                }
+            }.onSuccess {
+                val msg = "Moved to $destinationLabel"
+                _uiState.update { it.copy(notice = msg) }
+                onMoved?.invoke(msg)
+                loadDirectoryInternal(engine, _uiState.value.currentFolderId, showSpinner = false)
+                if (_uiState.value.searchQuery.isNotBlank()) {
+                    runLocalSearch(_uiState.value.searchQuery)
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(notice = err.message ?: "Failed to move file") }
             }
         }
     }

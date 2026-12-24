@@ -36,6 +36,7 @@ enum class LockTimeout(val durationMs: Long, val label: String) {
 data class AppPreferencesState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val defaultDriveLayout: DefaultDriveLayout = DefaultDriveLayout.GRID,
+    val hapticsEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
     val appLockTimeout: LockTimeout = LockTimeout.FIVE_MIN,
     val vaultAutoLockTimeout: LockTimeout = LockTimeout.FIVE_MIN,
@@ -48,6 +49,7 @@ class AppPreferences(context: Context) {
         AppPreferencesState(
             themeMode = parseThemeMode(prefs[KEY_THEME_MODE]),
             defaultDriveLayout = parseDriveLayout(prefs[KEY_DEFAULT_LAYOUT]),
+            hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
             appLockTimeout = parseLockTimeout(prefs[KEY_APP_LOCK_TIMEOUT]),
             vaultAutoLockTimeout = parseLockTimeout(prefs[KEY_VAULT_AUTO_LOCK_TIMEOUT]),
@@ -60,6 +62,10 @@ class AppPreferences(context: Context) {
 
     suspend fun setDefaultDriveLayout(layout: DefaultDriveLayout) {
         dataStore.edit { it[KEY_DEFAULT_LAYOUT] = layout.name }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_HAPTICS_ENABLED] = enabled }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
@@ -77,6 +83,7 @@ class AppPreferences(context: Context) {
     companion object {
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_DEFAULT_LAYOUT = stringPreferencesKey("default_drive_layout")
+        private val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
         private val KEY_VAULT_AUTO_LOCK_TIMEOUT = stringPreferencesKey("vault_auto_lock_timeout")

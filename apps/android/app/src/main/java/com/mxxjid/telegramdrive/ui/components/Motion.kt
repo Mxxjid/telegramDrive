@@ -20,11 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 
 /**
@@ -72,7 +70,7 @@ fun Modifier.pressScale(
     if (!enabled) return@composed this
 
     var pressed by remember { mutableStateOf(false) }
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAppHaptics.current
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = DriveMotion.SnappySpring,
@@ -84,7 +82,7 @@ fun Modifier.pressScale(
             scaleX = scale
             scaleY = scale
         }
-        .pointerInput(enabled, hapticOnPress) {
+        .pointerInput(enabled, hapticOnPress, haptics) {
             awaitEachGesture {
                 val down = awaitFirstDown(
                     requireUnconsumed = false,
@@ -92,7 +90,7 @@ fun Modifier.pressScale(
                 )
                 pressed = true
                 if (hapticOnPress) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.tick()
                 }
                 try {
                     while (true) {

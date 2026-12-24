@@ -147,6 +147,32 @@ pub fn decode_virtual_path_caption(caption: &str) -> (Option<String>, String) {
     (found_path, kept_lines.join("\n").trim().to_string())
 }
 
+/// Replaces or removes any `[td:path=...]` tag in `existing_caption` while preserving
+/// user caption text and `[td:vault=1;...]` metadata tags.
+pub fn update_caption_virtual_path(
+    existing_caption: Option<&str>,
+    new_virtual_path: Option<&str>,
+) -> Option<String> {
+    let (_, remainder) = decode_virtual_path_caption(existing_caption.unwrap_or(""));
+    let updated = match new_virtual_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path) => encode_virtual_path_caption(
+            if remainder.is_empty() {
+                None
+            } else {
+                Some(remainder.as_str())
+            },
+            path,
+        ),
+        None => remainder,
+    };
+    let trimmed = updated.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 /// Reconciles remote Telegram media/documents into the local SQLite index and FTS5 table.
 pub struct SyncEngine;
 

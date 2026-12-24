@@ -1157,6 +1157,24 @@ impl TelegramGateway for GrammersGateway {
             .map_err(|e| map_invocation_error(&e))?;
         Ok(())
     }
+
+    async fn update_message_caption(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        caption: Option<&str>,
+    ) -> Result<(), DriveError> {
+        let peer = self.resolve_chat_peer(chat_id).await?;
+        let msg_id = i32::try_from(message_id)
+            .map_err(|_| DriveError::InvalidInput("message_id out of i32 range".into()))?;
+        let msg = InputMessage::new().text(caption.unwrap_or(""));
+        self.tg
+            .client()
+            .edit_message(peer, msg_id, msg)
+            .await
+            .map_err(|e| map_invocation_error(&e))?;
+        Ok(())
+    }
 }
 
 fn source_chat_id(source: &StorageSource) -> i64 {

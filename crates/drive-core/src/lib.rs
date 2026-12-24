@@ -27,7 +27,8 @@ pub use models::{
 };
 pub use sync::{
     decode_vault_caption, decode_virtual_path_caption, encode_vault_caption,
-    encode_virtual_path_caption, SyncEngine, SyncReport, VaultCaptionMeta,
+    encode_virtual_path_caption, update_caption_virtual_path, SyncEngine, SyncReport,
+    VaultCaptionMeta,
 };
 pub use telegram::{
     fetch_aligned_range, is_valid_image_bytes, map_invocation_error, map_rpc_error,

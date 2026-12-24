@@ -32,8 +32,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -60,6 +64,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -98,9 +103,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import com.mxxjid.telegramdrive.ui.components.LocalAppHaptics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -162,6 +166,9 @@ fun DriveBrowserScreen(
     onOpenMedia: (DriveFileItem) -> Unit,
     onSelectFile: (DriveFileItem?) -> Unit,
     onDownloadFile: (DriveFileItem) -> Unit,
+    onRequestMoveFile: (DriveFileItem) -> Unit,
+    onDismissMoveSheet: () -> Unit,
+    onConfirmMoveFile: (DriveFileItem, String?) -> Unit,
     onRequestDeleteFile: (DriveFileItem?) -> Unit,
     onConfirmDeleteFile: (DriveFileItem, Boolean) -> Unit,
     onAccountSheetVisible: (Boolean) -> Unit,
@@ -175,7 +182,7 @@ fun DriveBrowserScreen(
 ) {
     val colors = DriveTheme.colors
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAppHaptics.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -616,7 +623,7 @@ fun DriveBrowserScreen(
                                             onClick = { onOpenMedia(file) },
                                             onMoreClick = { onSelectFile(file) },
                                             onLongPress = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                haptics.longPress()
                                                 onSelectFile(file)
                                             },
                                             modifier = Modifier.animateItem(),
@@ -667,7 +674,7 @@ fun DriveBrowserScreen(
                                             onClick = { onOpenMedia(file) },
                                             onMoreClick = { onSelectFile(file) },
                                             onLongPress = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                haptics.longPress()
                                                 onSelectFile(file)
                                             },
                                             modifier = Modifier.animateItem(),
@@ -759,7 +766,23 @@ fun DriveBrowserScreen(
                 onOpenMedia(file)
             },
             onDownload = { onDownloadFile(file) },
+            onMove = { onRequestMoveFile(file) },
             onDelete = { onRequestDeleteFile(file) },
+        )
+    }
+
+    state.filePendingMove?.let { file ->
+        MoveFileBottomSheet(
+            file = file,
+            allFolders = state.allFolders,
+            onDismiss = onDismissMoveSheet,
+            onNewFolder = {
+                onNewFolderDialogVisible(true)
+            },
+            onSelectDestination = { targetFolderId ->
+                haptics.confirm()
+                onConfirmMoveFile(file, targetFolderId)
+            },
         )
     }
 
@@ -1102,67 +1125,60 @@ private fun SortOptionsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
+                .padding(bottom = 20.dp),
         ) {
             Text(
                 text = "Sort by",
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary,
-                modifier = Modifier.padding(bottom = 12.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.card),
-            ) {
-                val labels = mapOf(
-                    DriveSortOption.DateNewest to ("Date modified" to "Newest first"),
-                    DriveSortOption.NameAsc to ("Name" to "A to Z"),
-                    DriveSortOption.SizeLargest to ("File size" to "Largest first"),
-                )
-                DriveSortOption.entries.forEachIndexed { idx, option ->
-                    val isSelected = option == selected
-                    val (title, subtitle) = labels[option] ?: (option.label to "")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pressScale(pressedScale = 0.98f, hapticOnPress = true)
-                            .clickable { onSelect(option) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = if (isSelected) colors.accent else colors.textPrimary,
-                            )
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textMuted,
-                            )
-                        }
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected",
-                                tint = colors.accent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    if (idx < DriveSortOption.entries.lastIndex) {
-                        HorizontalDivider(
-                            color = colors.border.copy(alpha = 0.6f),
-                            thickness = 0.5.dp,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+            val labels = mapOf(
+                DriveSortOption.DateNewest to ("Date modified" to "Newest first"),
+                DriveSortOption.NameAsc to ("Name" to "A to Z"),
+                DriveSortOption.SizeLargest to ("File size" to "Largest first"),
+            )
+            DriveSortOption.entries.forEachIndexed { idx, option ->
+                val isSelected = option == selected
+                val (title, subtitle) = labels[option] ?: (option.label to "")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .pressScale(pressedScale = 0.98f, hapticOnPress = true)
+                        .clickable { onSelect(option) }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            ),
+                            color = if (isSelected) colors.accent else colors.textPrimary,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
                         )
                     }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (idx < DriveSortOption.entries.lastIndex) {
+                    HorizontalDivider(
+                        color = colors.border.copy(alpha = 0.55f),
+                        thickness = 0.5.dp,
+                    )
                 }
             }
         }
@@ -1191,8 +1207,8 @@ private fun CreateOrUploadSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = "Add to Drive",
@@ -1200,7 +1216,9 @@ private fun CreateOrUploadSheet(
                 color = colors.textPrimary,
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CreateActionTile(
@@ -1209,7 +1227,9 @@ private fun CreateOrUploadSheet(
                     subtitle = "Photos, videos & documents",
                     tint = colors.accent,
                     onClick = onUploadFiles,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
                 CreateActionTile(
                     icon = Icons.Rounded.CreateNewFolder,
@@ -1217,7 +1237,9 @@ private fun CreateOrUploadSheet(
                     subtitle = "Organize your cloud files",
                     tint = colors.success,
                     onClick = onNewFolder,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
             }
         }
@@ -1234,20 +1256,25 @@ private fun CreateActionTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
     Column(
         modifier = modifier
-            .pressScale(pressedScale = 0.95f, hapticOnPress = true)
+            .heightIn(min = 148.dp)
+            .pressScale(pressedScale = 0.95f)
             .clip(RoundedCornerShape(20.dp))
             .background(tint.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .clickable {
+                haptics.tap()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(tint.copy(alpha = if (colors.isLight) 0.18f else 0.22f)),
+                .background(tint.copy(alpha = if (colors.isLight) 0.18f else 0.24f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -1257,6 +1284,7 @@ private fun CreateActionTile(
                 modifier = Modifier.size(24.dp),
             )
         }
+        Spacer(modifier = Modifier.height(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
@@ -1268,6 +1296,7 @@ private fun CreateActionTile(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
+                minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1284,9 +1313,11 @@ private fun FileDetailsSheet(
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val visual = remember(file.name, file.mimeType, file.isEncrypted, colors.isLight) {
         DriveUiHelpers.classifyFile(file.name, file.mimeType, file.isEncrypted, colors.isLight)
@@ -1310,10 +1341,12 @@ private fun FileDetailsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 22.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(bottom = 12.dp),
+            ) {
                 FilePreviewTile(
                     fileId = file.id,
                     fileName = file.name,
@@ -1323,7 +1356,7 @@ private fun FileDetailsSheet(
                     cornerRadius = 12.dp,
                     isCompact = true,
                     showExtensionPill = false,
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.size(50.dp),
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1344,14 +1377,12 @@ private fun FileDetailsSheet(
                 }
             }
 
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.card)
-                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = "Path: $folderPath",
@@ -1368,63 +1399,240 @@ private fun FileDetailsSheet(
                     color = colors.success,
                 )
             }
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
 
-            Spacer(modifier = Modifier.height(2.dp))
             if (canStreamOrPreview) {
-                Button(
-                    onClick = onOpen,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .pressScale(pressedScale = 0.97f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.success,
-                        contentColor = colors.onAccent,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                ProfileMenuRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = if (visual.category == FileCategory.Video || visual.category == FileCategory.Audio) {
+                        "Stream Now"
+                    } else {
+                        "Preview Now"
+                    },
+                    trailing = null,
+                    tint = colors.success,
+                    onClick = {
+                        haptics.tap()
+                        onOpen()
+                    },
+                )
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            }
+            ProfileMenuRow(
+                icon = Icons.Rounded.Download,
+                title = "Download to Device",
+                trailing = null,
+                tint = colors.accent,
+                onClick = {
+                    haptics.tap()
+                    onDownload()
+                },
+            )
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                title = "Move to folder",
+                trailing = null,
+                tint = colors.textPrimary,
+                onClick = {
+                    haptics.tap()
+                    onMove()
+                },
+            )
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.Rounded.Delete,
+                title = "Delete File",
+                trailing = null,
+                tint = colors.error,
+                titleColor = colors.error,
+                onClick = {
+                    haptics.tap()
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoveFileBottomSheet(
+    file: DriveFileItem,
+    allFolders: List<DriveFolderItem>,
+    onDismiss: () -> Unit,
+    onNewFolder: () -> Unit,
+    onSelectDestination: (String?) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val folderMap = remember(allFolders) { allFolders.associateBy { it.id } }
+
+    fun buildFolderSubtitle(folder: DriveFolderItem): String {
+        val parts = mutableListOf<String>()
+        var cursor = folder.parentId?.let { folderMap[it] }
+        var guard = 0
+        while (cursor != null && guard < 12) {
+            parts.add(cursor.name)
+            cursor = cursor.parentId?.let { folderMap[it] }
+            guard++
+        }
+        return if (parts.isEmpty()) "Drive" else parts.reversed().joinToString(" / ")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (visual.category == FileCategory.Video || visual.category == FileCategory.Audio) {
-                            "Stream Now"
-                        } else {
-                            "Preview Now"
-                        },
-                        fontWeight = FontWeight.SemiBold,
+                        text = "Move to folder",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = Formatters.cleanDisplayName(file.name),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        onNewFolder()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CreateNewFolder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("New Folder", fontWeight = FontWeight.Bold)
+                }
             }
-            Button(
-                onClick = onDownload,
+
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .pressScale(pressedScale = 0.97f),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent,
+                    .heightIn(max = 360.dp),
+            ) {
+                item(key = "dest-root") {
+                    val isCurrent = file.raw.folderId == null
+                    MoveDestinationRow(
+                        icon = Icons.Rounded.Home,
+                        title = "Drive (Root)",
+                        subtitle = null,
+                        isCurrent = isCurrent,
+                        onClick = {
+                            if (!isCurrent) onSelectDestination(null) else onDismiss()
+                        },
+                    )
+                    if (allFolders.isNotEmpty()) {
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    }
+                }
+                items(allFolders.size, key = { idx -> "dest-${allFolders[idx].id}" }) { idx ->
+                    val folder = allFolders[idx]
+                    val isCurrent = file.raw.folderId == folder.id
+                    MoveDestinationRow(
+                        icon = Icons.Rounded.Folder,
+                        title = folder.name,
+                        subtitle = buildFolderSubtitle(folder),
+                        isCurrent = isCurrent,
+                        onClick = {
+                            if (!isCurrent) onSelectDestination(folder.id) else onDismiss()
+                        },
+                    )
+                    if (idx < allFolders.lastIndex) {
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveDestinationRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = DriveTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .pressScale(pressedScale = 0.985f, hapticOnPress = true)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isCurrent) colors.accent else colors.textSecondary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                 ),
-            ) {
-                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Download to Device", fontWeight = FontWeight.SemiBold)
+                color = if (isCurrent) colors.accent else colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            OutlinedButton(
-                onClick = onDelete,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .pressScale(pressedScale = 0.97f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.error.copy(alpha = 0.45f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
-            ) {
-                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Delete File", fontWeight = FontWeight.Medium)
-            }
+        }
+        if (isCurrent) {
+            Text(
+                text = "Current",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.accent,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Current folder",
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -1453,26 +1661,28 @@ private fun AccountConnectionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(bottom = 20.dp),
         ) {
-            // Flagship hero profile row.
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Flagship hero profile row sitting directly on the clean sheet surface.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(bottom = 14.dp),
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(56.dp)
                         .clip(CircleShape)
                         .background(colors.accent.copy(alpha = if (colors.isLight) 0.14f else 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = (authState.account?.firstName?.firstOrNull() ?: 'T').uppercase(),
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = colors.accent,
                     )
                 }
                 Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = authState.account?.firstName ?: "Offline Workspace",
                         style = MaterialTheme.typography.titleLarge,
@@ -1516,60 +1726,42 @@ private fun AccountConnectionSheet(
                 }
             }
 
-            // Single grouped rounded container with 0.5dp hairlines (zero boxy nesting).
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.card),
-            ) {
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+
+            ProfileMenuRow(
+                icon = Icons.Rounded.Settings,
+                title = "Settings",
+                trailing = null,
+                tint = colors.accent,
+                onClick = onOpenSettings,
+            )
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.Rounded.Security,
+                title = "SOCKS5 Proxy",
+                trailing = if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Off",
+                tint = if (authState.proxy.isActive) colors.success else colors.textSecondary,
+                onClick = onOpenProxy,
+            )
+            if (!authState.isConnected) {
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
                 ProfileMenuRow(
-                    icon = Icons.Rounded.Settings,
-                    title = "Settings",
+                    icon = Icons.Rounded.Refresh,
+                    title = "Reconnect",
                     trailing = null,
                     tint = colors.accent,
-                    onClick = onOpenSettings,
-                )
-                HorizontalDivider(
-                    color = colors.border.copy(alpha = 0.6f),
-                    thickness = 0.5.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                ProfileMenuRow(
-                    icon = Icons.Rounded.Security,
-                    title = "SOCKS5 Proxy",
-                    trailing = if (authState.proxy.isActive) "${authState.proxy.host}:${authState.proxy.portText}" else "Off",
-                    tint = if (authState.proxy.isActive) colors.success else colors.textSecondary,
-                    onClick = onOpenProxy,
-                )
-                if (!authState.isConnected) {
-                    HorizontalDivider(
-                        color = colors.border.copy(alpha = 0.6f),
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    ProfileMenuRow(
-                        icon = Icons.Rounded.Refresh,
-                        title = "Reconnect",
-                        trailing = null,
-                        tint = colors.accent,
-                        onClick = onReconnect,
-                    )
-                }
-                HorizontalDivider(
-                    color = colors.border.copy(alpha = 0.6f),
-                    thickness = 0.5.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                ProfileMenuRow(
-                    icon = Icons.AutoMirrored.Rounded.Logout,
-                    title = "Sign Out",
-                    trailing = null,
-                    tint = colors.error,
-                    titleColor = colors.error,
-                    onClick = onSignOut,
+                    onClick = onReconnect,
                 )
             }
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.AutoMirrored.Rounded.Logout,
+                title = "Sign Out",
+                trailing = null,
+                tint = colors.error,
+                titleColor = colors.error,
+                onClick = onSignOut,
+            )
         }
     }
 }
@@ -1584,13 +1776,16 @@ private fun ProfileMenuRow(
     onClick: () -> Unit,
 ) {
     val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .pressScale(pressedScale = 0.98f, hapticOnPress = true)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .height(52.dp)
+            .pressScale(pressedScale = 0.985f)
+            .clickable {
+                haptics.tap()
+                onClick()
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -1602,7 +1797,7 @@ private fun ProfileMenuRow(
         Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
             color = titleColor ?: colors.textPrimary,
             modifier = Modifier.weight(1f),
         )

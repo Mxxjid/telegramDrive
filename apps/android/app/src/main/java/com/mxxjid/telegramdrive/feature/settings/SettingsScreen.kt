@@ -64,8 +64,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +91,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onDefaultLayoutSelected: (DefaultDriveLayout) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
     onChangePin: () -> Unit,
     onPinStepSubmit: (String) -> Unit,
@@ -325,6 +324,41 @@ fun SettingsScreen(
                             onSelect = onDefaultLayoutSelected,
                         )
                     }
+                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Haptic Feedback",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "Subtle tactile pulses on taps & switches",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
+                        Switch(
+                            checked = prefs.hapticsEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleHaptics(enabled)
+                                if (enabled) {
+                                    // Trigger after preference flip completes via local tick when re-enabling.
+                                    haptics.tick()
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.onAccent,
+                                checkedTrackColor = colors.accent,
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -384,7 +418,7 @@ fun SettingsScreen(
                                 text = {
                                     Text(
                                         t.label,
-                                        fontWeight = if (t == prefs.appLockTimeout) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontWeight = if (t == prefs.appLockTimeout) FontWeight.Bold else FontWeight.Medium,
                                         color = if (t == prefs.appLockTimeout) colors.accent else colors.textPrimary,
                                     )
                                 },
@@ -426,7 +460,7 @@ fun SettingsScreen(
                                 text = {
                                     Text(
                                         t.label,
-                                        fontWeight = if (t == prefs.vaultAutoLockTimeout) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontWeight = if (t == prefs.vaultAutoLockTimeout) FontWeight.Bold else FontWeight.Medium,
                                         color = if (t == prefs.vaultAutoLockTimeout) colors.accent else colors.textPrimary,
                                     )
                                 },
@@ -669,7 +703,7 @@ private fun <T> AnimatedSegmentedControl(
     onSelect: (T) -> Unit,
 ) {
     val colors = DriveTheme.colors
-    val haptics = LocalHapticFeedback.current
+    val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
 
     BoxWithConstraints(
@@ -715,7 +749,7 @@ private fun <T> AnimatedSegmentedControl(
                             indication = null,
                         ) {
                             if (!active) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                haptics.tick()
                             }
                             onSelect(value)
                         },
@@ -724,7 +758,7 @@ private fun <T> AnimatedSegmentedControl(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                         ),
                         color = textColor,
                     )

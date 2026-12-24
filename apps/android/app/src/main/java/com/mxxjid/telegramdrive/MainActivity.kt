@@ -68,6 +68,7 @@ import com.mxxjid.telegramdrive.feature.vault.VaultTabStatus
 import com.mxxjid.telegramdrive.feature.vault.VaultViewModel
 import com.mxxjid.telegramdrive.ui.components.DriveTab
 import com.mxxjid.telegramdrive.ui.components.FloatingNavBar
+import com.mxxjid.telegramdrive.ui.components.ProvideAppHaptics
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TelegramDriveTheme
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
                 initialValue = AppPreferencesState(),
             )
             TelegramDriveTheme(themeMode = prefs.themeMode) {
+                ProvideAppHaptics(enabled = prefs.hapticsEnabled) {
                 val authViewModel: AuthViewModel = viewModel(
                     factory = AuthViewModel.Factory(appContainer),
                 )
@@ -384,6 +386,11 @@ private fun TelegramDriveRoot(
                             onOpenMedia = openDriveFile,
                             onSelectFile = driveViewModel::setSelectedFileForSheet,
                             onDownloadFile = driveViewModel::downloadFile,
+                            onRequestMoveFile = driveViewModel::openMoveSheet,
+                            onDismissMoveSheet = driveViewModel::dismissMoveSheet,
+                            onConfirmMoveFile = { file, targetFolderId ->
+                                driveViewModel.moveFile(file, targetFolderId)
+                            },
                             onRequestDeleteFile = driveViewModel::setFilePendingDelete,
                             onConfirmDeleteFile = driveViewModel::deleteFile,
                             onAccountSheetVisible = driveViewModel::setAccountSheetVisible,
@@ -477,6 +484,7 @@ private fun TelegramDriveRoot(
                         onClose = { showSettings = false },
                         onThemeModeSelected = settingsViewModel::setThemeMode,
                         onDefaultLayoutSelected = settingsViewModel::setDefaultDriveLayout,
+                        onToggleHaptics = settingsViewModel::setHapticsEnabled,
                         onToggleAppLock = settingsViewModel::toggleAppLock,
                         onChangePin = settingsViewModel::startChangePin,
                         onPinStepSubmit = settingsViewModel::submitPinStep,
@@ -516,6 +524,14 @@ private fun TelegramDriveRoot(
                                 driveViewModel.downloadFile(match)
                             }
                         },
+                        onMovePhoto = { target ->
+                            val match = (driveState.files + driveState.searchResults)
+                                .firstOrNull { it.id == target.fileId }
+                            if (match != null) {
+                                activePhotoGallery = null
+                                driveViewModel.openMoveSheet(match)
+                            }
+                        },
                         onDeletePhoto = { target, deleteRemote ->
                             val driveMatch = (driveState.files + driveState.searchResults)
                                 .firstOrNull { it.id == target.fileId }
@@ -547,6 +563,7 @@ private fun TelegramDriveRoot(
                             },
                         )
                     }
+                }
                 }
             }
         }

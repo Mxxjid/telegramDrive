@@ -68,9 +68,10 @@ fun Socks5ProxySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -90,7 +91,10 @@ fun Socks5ProxySheet(
                 }
                 Switch(
                     checked = enabled,
-                    onCheckedChange = { enabled = it },
+                    onCheckedChange = {
+                        haptics.tick()
+                        enabled = it
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = DriveTheme.colors.onAccent,
                         checkedTrackColor = DriveTheme.colors.accent,

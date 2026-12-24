@@ -100,7 +100,8 @@ jobs:
           curl -fsSL "$BASE/PlusJakartaSans-Regular.ttf"  -o apps/android/app/src/main/res/font/plus_jakarta_sans_regular.ttf
           curl -fsSL "$BASE/PlusJakartaSans-Medium.ttf"   -o apps/android/app/src/main/res/font/plus_jakarta_sans_medium.ttf
           curl -fsSL "$BASE/PlusJakartaSans-SemiBold.ttf" -o apps/android/app/src/main/res/font/plus_jakarta_sans_semibold.ttf
-          curl -fsSL "$BASE/PlusJakartaSans-Bold.ttf"     -o apps/android/app/src/main/res/font/plus_jakarta_sans_bold.ttf
+          curl -fsSL "$BASE/PlusJakartaSans-Bold.ttf"      -o apps/android/app/src/main/res/font/plus_jakarta_sans_bold.ttf
+          curl -fsSL "$BASE/PlusJakartaSans-ExtraBold.ttf" -o apps/android/app/src/main/res/font/plus_jakarta_sans_extrabold.ttf
           ls -lh apps/android/app/src/main/res/font/
 
       - name: Decode optional release signing keystore

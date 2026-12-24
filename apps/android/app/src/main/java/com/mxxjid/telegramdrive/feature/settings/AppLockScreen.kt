@@ -42,12 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mxxjid.telegramdrive.ui.components.DriveMotion
+import com.mxxjid.telegramdrive.ui.components.LocalAppHaptics
 import com.mxxjid.telegramdrive.ui.components.pressScale
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
@@ -71,14 +70,14 @@ fun AppLockScreen(
     onPinComplete: (String) -> Unit,
 ) {
     val colors = DriveTheme.colors
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAppHaptics.current
     val scope = rememberCoroutineScope()
     var pin by remember(title, errorNonce) { mutableStateOf("") }
     val shakeOffset = remember { Animatable(0f) }
 
     LaunchedEffect(errorNonce) {
         if (errorNonce > 0) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptics.reject()
             pin = ""
             shakeOffset.animateTo(
                 targetValue = 0f,

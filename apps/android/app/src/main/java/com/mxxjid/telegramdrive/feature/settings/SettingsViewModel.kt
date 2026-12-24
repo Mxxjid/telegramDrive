@@ -93,6 +93,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.appPreferences.setHapticsEnabled(enabled)
+        }
+    }
+
     fun setAppLockTimeout(timeout: LockTimeout) {
         viewModelScope.launch {
             container.appPreferences.setAppLockTimeout(timeout)

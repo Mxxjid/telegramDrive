@@ -191,6 +191,55 @@ impl Database {
         }
     }
 
+    /// Lists all folders across the entire hierarchy sorted by name.
+    pub fn list_all_folders(&self) -> Result<Vec<FolderNode>, DriveError> {
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {FOLDER_COLUMNS} FROM folders ORDER BY name COLLATE NOCASE ASC, id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_folder)?;
+        collect_rows(rows)
+    }
+
+    /// Moves a file into `target_folder_id` (or back to root when `None`), validating existence.
+    pub fn move_file(
+        &self,
+        file_id: &str,
+        target_folder_id: Option<&str>,
+    ) -> Result<FileNode, DriveError> {
+        let cleaned_target = target_folder_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let conn = self.lock_conn()?;
+
+        if let Some(tid) = cleaned_target {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM folders WHERE id = ?1",
+                    params![tid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(DriveError::NotFound(format!("folder not found: {tid}")));
+            }
+        }
+
+        let now = current_timestamp_secs();
+        let changed = conn.execute(
+            "UPDATE files SET folder_id = ?2, updated_at = ?3 WHERE id = ?1",
+            params![file_id, cleaned_target, now],
+        )?;
+        if changed == 0 {
+            return Err(DriveError::NotFound(format!("file not found: {file_id}")));
+        }
+
+        let sql = format!("SELECT {FILE_COLUMNS} FROM files WHERE id = ?1");
+        conn.query_row(&sql, params![file_id], row_to_file)
+            .map_err(DriveError::from)
+    }
+
     /// Deletes a folder by ID (subfolders cascade; files in the folder revert to root).
     pub fn delete_folder(&self, id: &str) -> Result<bool, DriveError> {
         let conn = self.lock_conn()?;

@@ -28,13 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PermMedia
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PermMedia
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +46,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,18 +57,17 @@ import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 enum class DriveTab(
     val route: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val icon: ImageVector,
 ) {
-    Drive("drive", "Drive", Icons.Rounded.Folder, Icons.Outlined.Folder),
-    Media("media", "Media", Icons.Rounded.PermMedia, Icons.Outlined.PermMedia),
-    Transfers("transfers", "Transfers", Icons.Rounded.SwapVert, Icons.Outlined.SwapVert),
-    Vault("vault", "Vault", Icons.Rounded.Lock, Icons.Outlined.Lock),
+    Drive("drive", "Drive", Icons.Rounded.Folder),
+    Media("media", "Media", Icons.Rounded.PhotoLibrary),
+    Transfers("transfers", "Transfers", Icons.Rounded.SwapVert),
+    Vault("vault", "Vault", Icons.Rounded.Lock),
 }
 
 /**
- * Flagship floating capsule navigation bar with sliding active pill indicator,
- * spring icon scaling, haptic ticks, and live transfer counter badge.
+ * Flagship floating capsule navigation bar with vivid solid icons, sliding active pill indicator,
+ * spring icon scaling, native haptic ticks, and live transfer counter badge.
  */
 @Composable
 fun FloatingNavBar(
@@ -86,11 +79,12 @@ fun FloatingNavBar(
     val colors = DriveTheme.colors
     val tabs = DriveTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalAppHaptics.current
 
     val shadowColor = if (colors.isLight) Color(0xFF0F172A).copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.65f)
-    val barBg = colors.surfaceElevated.copy(alpha = 0.94f)
-    val barBorder = if (colors.isLight) colors.border else colors.border.copy(alpha = 0.9f)
+    val barBg = colors.surfaceElevated.copy(alpha = 0.96f)
+    val barBorder = if (colors.isLight) colors.border else colors.border.copy(alpha = 0.95f)
+    val inactiveColor = colors.textPrimary.copy(alpha = if (colors.isLight) 0.68f else 0.72f)
 
     Box(
         modifier = modifier
@@ -133,10 +127,10 @@ fun FloatingNavBar(
                         .width(slotWidth)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.13f else 0.15f))
+                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.14f else 0.18f))
                         .border(
                             width = 1.dp,
-                            color = colors.accent.copy(alpha = if (colors.isLight) 0.24f else 0.28f),
+                            color = colors.accent.copy(alpha = if (colors.isLight) 0.26f else 0.34f),
                             shape = CircleShape,
                         ),
                 )
@@ -146,7 +140,7 @@ fun FloatingNavBar(
                         val isSelected = tab == selectedTab
                         val interactionSource = remember { MutableInteractionSource() }
                         val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) colors.accent else colors.textMuted,
+                            targetValue = if (isSelected) colors.accent else inactiveColor,
                             animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
                             label = "nav-item-color",
                         )
@@ -167,7 +161,7 @@ fun FloatingNavBar(
                                     indication = null,
                                 ) {
                                     if (!isSelected) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics.tick()
                                     }
                                     onTabSelected(tab)
                                 },
@@ -176,18 +170,18 @@ fun FloatingNavBar(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                    imageVector = tab.icon,
                                     contentDescription = tab.label,
                                     tint = contentColor,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(24.dp)
                                         .graphicsLayer {
                                             scaleX = iconScale
                                             scaleY = iconScale
                                         },
                                 )
                                 if (tab == DriveTab.Transfers) {
-                                    androidx.compose.animation.AnimatedVisibility(
+                                    AnimatedVisibility(
                                         visible = activeTransferCount > 0,
                                         enter = fadeIn() + scaleIn(initialScale = 0.5f),
                                         exit = fadeOut() + scaleOut(targetScale = 0.5f),
@@ -209,7 +203,7 @@ fun FloatingNavBar(
                                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle).copy(
                                                     fontSize = 9.sp,
                                                     lineHeight = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.ExtraBold,
                                                 ),
                                                 color = colors.onAccent,
                                                 maxLines = 1,
@@ -221,7 +215,7 @@ fun FloatingNavBar(
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                 ),
                                 color = contentColor,
                                 maxLines = 1,
