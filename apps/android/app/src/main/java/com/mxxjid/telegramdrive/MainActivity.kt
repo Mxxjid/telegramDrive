@@ -122,6 +122,8 @@ class MainActivity : ComponentActivity() {
                     vaultViewModel = vaultViewModel,
                     settingsViewModel = settingsViewModel,
                 )
+                }
+                }
             }
         }
     }
@@ -575,9 +577,7 @@ private fun TelegramDriveRoot(
                         )
                     }
                 }
-                AppToastHost(controller = toastController)
-                }
-                }
+                AppToastHost(controller = LocalToastController.current)
             }
         }
     }
