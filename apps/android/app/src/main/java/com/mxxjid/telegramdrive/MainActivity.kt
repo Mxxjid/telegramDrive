@@ -66,9 +66,12 @@ import com.mxxjid.telegramdrive.feature.transfers.TransfersTabScreen
 import com.mxxjid.telegramdrive.feature.vault.VaultTabScreen
 import com.mxxjid.telegramdrive.feature.vault.VaultTabStatus
 import com.mxxjid.telegramdrive.feature.vault.VaultViewModel
+import com.mxxjid.telegramdrive.ui.components.AppToastHost
 import com.mxxjid.telegramdrive.ui.components.DriveTab
 import com.mxxjid.telegramdrive.ui.components.FloatingNavBar
+import com.mxxjid.telegramdrive.ui.components.LocalToastController
 import com.mxxjid.telegramdrive.ui.components.ProvideAppHaptics
+import com.mxxjid.telegramdrive.ui.components.ToastController
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TelegramDriveTheme
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +94,10 @@ class MainActivity : ComponentActivity() {
             )
             TelegramDriveTheme(themeMode = prefs.themeMode) {
                 ProvideAppHaptics(enabled = prefs.hapticsEnabled) {
+                val toastController = remember { ToastController() }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalToastController provides toastController,
+                ) {
                 val authViewModel: AuthViewModel = viewModel(
                     factory = AuthViewModel.Factory(appContainer),
                 )
@@ -233,6 +240,8 @@ private fun TelegramDriveRoot(
             AuthScreen(
                 state = authState,
                 onPhoneChanged = authViewModel::onPhoneChanged,
+                onCountrySelected = authViewModel::onCountrySelected,
+                onCustomDialCodeSelected = authViewModel::onCustomDialCodeSelected,
                 onCodeChanged = authViewModel::onCodeChanged,
                 onPasswordChanged = authViewModel::onPasswordChanged,
                 onTogglePasswordVisibility = authViewModel::togglePasswordVisibility,
@@ -240,12 +249,14 @@ private fun TelegramDriveRoot(
                 onSubmitCode = authViewModel::submitCode,
                 onSubmitPassword = authViewModel::submitPassword,
                 onBackToPhone = authViewModel::backToPhoneStep,
+                onOpenApiSetup = authViewModel::openApiSetup,
                 onOpenProxy = { authViewModel.setProxySheetVisible(true) },
                 onDismissProxy = { authViewModel.setProxySheetVisible(false) },
                 onSaveProxy = authViewModel::saveProxy,
                 onOpenCustomApi = { authViewModel.setCustomApiSheetVisible(true) },
                 onDismissCustomApi = { authViewModel.setCustomApiSheetVisible(false) },
-                onSaveCustomApi = authViewModel::saveCustomCredentials,
+                onSaveCustomApi = { id, hash -> authViewModel.saveCustomCredentials(id, hash, advanceToPhone = false) },
+                onSaveOnboardingApi = { id, hash -> authViewModel.saveCustomCredentials(id, hash, advanceToPhone = true) },
                 onBrowseOffline = authViewModel::browseOffline,
             )
         }
@@ -563,6 +574,8 @@ private fun TelegramDriveRoot(
                             },
                         )
                     }
+                }
+                AppToastHost(controller = toastController)
                 }
                 }
             }

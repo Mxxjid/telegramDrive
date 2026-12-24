@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   rust-check:
@@ -86,9 +86,6 @@ jobs:
           test -d apps/android/app/src/main/java/uniffi
 
       - name: Cross-compile drive-ffi for arm64-v8a
-        env:
-          TG_API_ID: ${{ secrets.TG_API_ID }}
-          TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
           cargo ndk --platform 26 -t arm64-v8a -o apps/android/app/src/main/jniLibs \
             build -p drive-ffi --lib --release
@@ -104,22 +101,19 @@ jobs:
           curl -fsSL "$BASE/PlusJakartaSans-ExtraBold.ttf" -o apps/android/app/src/main/res/font/plus_jakarta_sans_extrabold.ttf
           ls -lh apps/android/app/src/main/res/font/
 
-      - name: Decode optional release signing keystore
+      - name: Decode and verify persistent release signing keystore
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > apps/android/ci-signing.p12
-            echo "Configured persistent release signing keystore."
+            printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > apps/android/ci-signing.p12
+            keytool -list -storetype PKCS12 -keystore apps/android/ci-signing.p12 -storepass android
+            echo "Verified persistent ci-signing.p12 keystore."
           else
             echo "No ANDROID_KEYSTORE_B64 set — falling back cleanly to debug signing config."
           fi
 
       - name: Test and assemble Android R8 release APK
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle -p apps/android :app:testDebugUnitTest :app:assembleRelease
           ls -lh apps/android/app/build/outputs/apk/release/app-release.apk
@@ -134,3 +128,22 @@ jobs:
           name: telegram-drive-android-release-apk
           path: apps/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG="v${VERSION}"
+          ASSET="TelegramDrive-${TAG}.apk"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "Telegram Drive ${TAG}" \
+              --notes "Automated R8 release build (${TAG}) for arm64-v8a." \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi

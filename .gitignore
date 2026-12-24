@@ -9,6 +9,7 @@ local.properties
 *.aab
 *.jks
 *.keystore
+*.p12
 
 # Generated UniFFI bindings & compiled native libraries
 apps/android/app/src/main/java/uniffi/

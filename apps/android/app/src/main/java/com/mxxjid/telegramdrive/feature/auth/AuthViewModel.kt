@@ -20,6 +20,7 @@ import uniffi.drive_ffi.FfiProxyConfig
 
 @Immutable
 sealed interface AuthStep {
+    data object ApiSetup : AuthStep
     data object Phone : AuthStep
     data class Code(val phone: String) : AuthStep
     data class Password(val hint: String?) : AuthStep
@@ -54,6 +55,7 @@ data class AuthUiState(
     val isConnected: Boolean = false,
     val step: AuthStep = AuthStep.Phone,
     val account: AuthorizedAccount? = null,
+    val selectedCountry: CountryCode = CountryCodes.DEFAULT,
     val phoneInput: String = "",
     val codeInput: String = "",
     val passwordInput: String = "",
@@ -68,6 +70,10 @@ data class AuthUiState(
 ) {
     val shouldShowWorkspace: Boolean
         get() = account != null || offlineWorkspaceAllowed
+
+    val hasConfiguredCredentials: Boolean
+        get() = hasBuiltInCredentials ||
+            (customApiIdInput.toIntOrNull()?.let { it > 0 } == true && customApiHashInput.length == 32)
 }
 
 class AuthViewModel(
@@ -119,11 +125,13 @@ class AuthViewModel(
             val hasBuiltIn = info?.hasBuiltInCredentials ?: false
             val hasSession = info?.hasSavedSession ?: false
 
+            val initialStep = if (hasBuiltIn || savedCreds != null) AuthStep.Phone else AuthStep.ApiSetup
             _uiState.update {
                 it.copy(
                     isInitializing = false,
                     hasBuiltInCredentials = hasBuiltIn,
                     hasSavedSession = hasSession,
+                    step = initialStep,
                     // Allow immediate offline browsing of cached SQLite files when a session exists.
                     offlineWorkspaceAllowed = hasSession,
                 )
@@ -154,8 +162,47 @@ class AuthViewModel(
         }
     }
 
+    fun onCountrySelected(country: CountryCode) {
+        _uiState.update { it.copy(selectedCountry = country, errorMessage = null) }
+    }
+
+    fun onCustomDialCodeSelected(dialCode: String) {
+        val digits = dialCode.filter(Char::isDigit).take(4)
+        if (digits.isEmpty()) return
+        val normalized = "+$digits"
+        val existing = CountryCodes.ALL.firstOrNull { it.dialCode == normalized }
+        val chosen = existing ?: CountryCode(
+            flag = "🌐",
+            name = "Custom ($normalized)",
+            isoCode = "",
+            dialCode = normalized,
+            placeholder = "Phone number",
+        )
+        _uiState.update { it.copy(selectedCountry = chosen, errorMessage = null) }
+    }
+
+    fun openApiSetup() {
+        _uiState.update { it.copy(step = AuthStep.ApiSetup, errorMessage = null) }
+    }
+
     fun onPhoneChanged(value: String) {
-        _uiState.update { it.copy(phoneInput = value, errorMessage = null) }
+        val split = CountryCodes.splitInternationalNumber(value)
+        if (split != null) {
+            _uiState.update {
+                it.copy(
+                    selectedCountry = split.first,
+                    phoneInput = split.second,
+                    errorMessage = null,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    phoneInput = value.filter { ch -> ch.isDigit() || ch == ' ' || ch == '-' || ch == '(' || ch == ')' },
+                    errorMessage = null,
+                )
+            }
+        }
     }
 
     fun onCodeChanged(value: String) {
@@ -178,22 +225,22 @@ class AuthViewModel(
         _uiState.update { it.copy(showCustomApiSheet = visible, errorMessage = null) }
     }
 
-    fun saveCustomCredentials(apiIdText: String, apiHash: String) {
-        val apiId = apiIdText.trim().toIntOrNull()
-        val trimmedHash = apiHash.trim()
-        if (apiId == null || apiId <= 0 || trimmedHash.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Enter a valid positive API ID and API hash.") }
+    fun saveCustomCredentials(apiIdText: String, apiHash: String, advanceToPhone: Boolean = false) {
+        val validated = ApiCredentialsValidator.parseAndValidate(apiIdText, apiHash)
+        val (apiId, cleanHash) = validated.getOrElse { err ->
+            _uiState.update { it.copy(errorMessage = err.message) }
             return
         }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                container.securePrefs.saveCustomCredentials(StoredApiCredentials(apiId, trimmedHash))
+                container.securePrefs.saveCustomCredentials(StoredApiCredentials(apiId, cleanHash))
             }
             _uiState.update {
                 it.copy(
                     customApiIdInput = apiId.toString(),
-                    customApiHashInput = trimmedHash,
+                    customApiHashInput = cleanHash,
                     showCustomApiSheet = false,
+                    step = if (advanceToPhone) AuthStep.Phone else it.step,
                     errorMessage = null,
                 )
             }
@@ -249,9 +296,10 @@ class AuthViewModel(
     }
 
     fun requestCode() {
-        val phone = _uiState.value.phoneInput.trim()
-        if (phone.length < 6) {
-            _uiState.update { it.copy(errorMessage = "Enter your full phone number with country code.") }
+        val stateNow = _uiState.value
+        val phone = CountryCodes.normalizeToE164(stateNow.selectedCountry.dialCode, stateNow.phoneInput)
+        if (phone.length < 7) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid phone number.") }
             return
         }
 

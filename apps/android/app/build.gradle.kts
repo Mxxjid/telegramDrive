@@ -12,8 +12,8 @@ android {
         applicationId = "com.mxxjid.telegramdrive"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(10)) ?: 8
-        versionName = "0.8.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(10)) ?: 10
+        versionName = "1.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -25,12 +25,12 @@ android {
 
     signingConfigs {
         if (hasReleaseKeystore) {
-            create("release") {
+            create("ciRelease") {
                 storeFile = releaseKeystoreFile
                 storeType = "PKCS12"
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }
@@ -40,7 +40,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
+                signingConfigs.getByName("ciRelease")
             } else {
                 signingConfigs.getByName("debug")
             }

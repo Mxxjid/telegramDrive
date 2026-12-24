@@ -477,39 +477,13 @@ fun DriveBrowserScreen(
                 }
             }
 
-            // Notice banner
-            AnimatedVisibility(
-                visible = !state.notice.isNullOrBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                state.notice?.let { msg ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .pressScale(pressedScale = 0.98f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                            .clickable { onClearNotice() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
+            // Route transient notices to the global auto-dismiss floating toast.
+            val toastController = com.mxxjid.telegramdrive.ui.components.LocalToastController.current
+            androidx.compose.runtime.LaunchedEffect(state.notice) {
+                val msg = state.notice
+                if (!msg.isNullOrBlank()) {
+                    toastController.show(msg)
+                    onClearNotice()
                 }
             }
 

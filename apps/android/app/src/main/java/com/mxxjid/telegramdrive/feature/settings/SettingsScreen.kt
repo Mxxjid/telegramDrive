@@ -189,28 +189,12 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 32.dp),
         ) {
-            AnimatedVisibility(
-                visible = !settings.notice.isNullOrBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                settings.notice?.let { msg ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                            .pressScale(pressedScale = 0.98f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-                            .clickable(onClick = onClearNotice)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(msg, style = MaterialTheme.typography.bodySmall, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                    }
+            val toastController = com.mxxjid.telegramdrive.ui.components.LocalToastController.current
+            androidx.compose.runtime.LaunchedEffect(settings.notice) {
+                val msg = settings.notice
+                if (!msg.isNullOrBlank()) {
+                    toastController.show(msg)
+                    onClearNotice()
                 }
             }
 
@@ -553,6 +537,58 @@ fun SettingsScreen(
                     value = if (settings.hasBuiltInCredentials) "Built-in" else "Custom / Unset",
                     trailingIcon = Icons.Rounded.Key,
                     onClick = onOpenCustomApi,
+                )
+            }
+
+            // 7. GITHUB FOOTER
+            Spacer(modifier = Modifier.height(22.dp))
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val footerHaptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .pressScale(pressedScale = 0.96f)
+                        .clip(CircleShape)
+                        .background(colors.card)
+                        .border(1.dp, colors.border, CircleShape)
+                        .clickable {
+                            footerHaptics.tap()
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://github.com/Mxxjid"),
+                                    ),
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(com.mxxjid.telegramdrive.R.drawable.ic_github),
+                        contentDescription = "GitHub",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "github.com/Mxxjid",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                    )
+                }
+                Text(
+                    text = "Open Source on GitHub · TelegramDrive v${com.mxxjid.telegramdrive.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
                 )
             }
         }

@@ -81,6 +81,14 @@ fun TransfersTabScreen(
     onPauseAll: () -> Unit = {},
 ) {
     val colors = DriveTheme.colors
+    val toastController = com.mxxjid.telegramdrive.ui.components.LocalToastController.current
+    LaunchedEffect(lastNotice) {
+        val msg = lastNotice
+        if (!msg.isNullOrBlank()) {
+            toastController.show(msg)
+            onClearNotice()
+        }
+    }
     val active = transfers.filter { it.status == TransferState.Running }
     val queuedOrLimited = transfers.filter {
         it.status == TransferState.Queued || it.status == TransferState.Paused || it.status == TransferState.RateLimited
@@ -215,42 +223,6 @@ fun TransfersTabScreen(
                                 onClick = onClearCompleted,
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        item(key = "notice") {
-            AnimatedVisibility(
-                visible = !lastNotice.isNullOrBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                lastNotice?.let { msg ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pressScale(pressedScale = 0.98f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                            .clickable(onClick = onClearNotice)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
                     }
                 }
             }
