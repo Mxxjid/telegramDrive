@@ -1158,6 +1158,25 @@ impl TelegramGateway for GrammersGateway {
         Ok(())
     }
 
+    async fn delete_messages(&self, chat_id: i64, message_ids: &[i64]) -> Result<(), DriveError> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let peer = self.resolve_chat_peer(chat_id).await?;
+        let ids: Vec<i32> = message_ids
+            .iter()
+            .filter_map(|&id| i32::try_from(id).ok())
+            .collect();
+        for chunk in ids.chunks(100) {
+            self.tg
+                .client()
+                .delete_messages(peer, chunk)
+                .await
+                .map_err(|e| map_invocation_error(&e))?;
+        }
+        Ok(())
+    }
+
     async fn update_message_caption(
         &self,
         chat_id: i64,

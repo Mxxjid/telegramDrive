@@ -120,6 +120,14 @@ pub trait TelegramGateway: Send + Sync {
     /// Deletes a single Telegram message backing a file or chunk.
     async fn delete_message(&self, chat_id: i64, message_id: i64) -> Result<(), DriveError>;
 
+    /// Deletes a batch of Telegram messages belonging to the same chat.
+    async fn delete_messages(&self, chat_id: i64, message_ids: &[i64]) -> Result<(), DriveError> {
+        for &msg_id in message_ids {
+            self.delete_message(chat_id, msg_id).await?;
+        }
+        Ok(())
+    }
+
     /// Updates a Telegram message's caption text (best-effort used when moving files between virtual folders).
     async fn update_message_caption(
         &self,

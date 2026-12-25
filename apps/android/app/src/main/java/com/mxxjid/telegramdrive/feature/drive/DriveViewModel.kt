@@ -66,6 +66,60 @@ data class DriveFileItem(
 )
 
 @Immutable
+data class FolderDeleteStats(
+    val subfolderCount: Int,
+    val fileCount: Int,
+)
+
+/**
+ * Pure hierarchy helpers backing folder rename validation and cycle-free folder moves.
+ */
+object FolderHierarchyRules {
+    /** Returns `folderId` plus all descendant folder IDs so moves cannot introduce cycles. */
+    fun excludedIdsForMove(folderId: String, allFolders: List<DriveFolderItem>): Set<String> {
+        val childrenByParent = allFolders.groupBy { it.parentId }
+        val excluded = mutableSetOf(folderId)
+        val queue = ArrayDeque<String>()
+        queue.add(folderId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (child in childrenByParent[current].orEmpty()) {
+                if (excluded.add(child.id)) {
+                    queue.add(child.id)
+                }
+            }
+        }
+        return excluded
+    }
+
+    /** Returns an inline validation error message, or `null` when the folder name is valid. */
+    fun validateFolderName(raw: String): String? {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isEmpty() -> "Folder name cannot be empty"
+            trimmed == "." || trimmed.contains("..") -> "Folder name cannot contain '..'"
+            trimmed.contains('/') || trimmed.contains('\\') -> "Folder name cannot contain '/'"
+            else -> null
+        }
+    }
+
+    fun formatDeleteSummary(folderName: String, stats: FolderDeleteStats): String {
+        val parts = mutableListOf<String>()
+        if (stats.subfolderCount > 0) {
+            parts.add("${stats.subfolderCount} subfolder${if (stats.subfolderCount == 1) "" else "s"}")
+        }
+        if (stats.fileCount > 0) {
+            parts.add("${stats.fileCount} file${if (stats.fileCount == 1) "" else "s"}")
+        }
+        return if (parts.isEmpty()) {
+            "Delete empty folder \"$folderName\"?"
+        } else {
+            "Delete \"$folderName\" along with ${parts.joinToString(" and ")}?"
+        }
+    }
+}
+
+@Immutable
 data class DriveUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -88,6 +142,10 @@ data class DriveUiState(
     val selectedFileForSheet: DriveFileItem? = null,
     val filePendingMove: DriveFileItem? = null,
     val filePendingDelete: DriveFileItem? = null,
+    val folderPendingActions: DriveFolderItem? = null,
+    val folderPendingRename: DriveFolderItem? = null,
+    val folderPendingMove: DriveFolderItem? = null,
+    val folderPendingDelete: Pair<DriveFolderItem, FolderDeleteStats>? = null,
     val showCreateSheet: Boolean = false,
     val showNewFolderDialog: Boolean = false,
     val showNewChannelDialog: Boolean = false,
@@ -436,6 +494,149 @@ class DriveViewModel(
 
     fun clearNotice() {
         _uiState.update { it.copy(notice = null) }
+    }
+
+    fun openFolderActions(folder: DriveFolderItem) {
+        _uiState.update { it.copy(folderPendingActions = folder) }
+    }
+
+    fun dismissFolderActions() {
+        _uiState.update { it.copy(folderPendingActions = null) }
+    }
+
+    fun openRenameFolderDialog(folder: DriveFolderItem) {
+        _uiState.update { it.copy(folderPendingActions = null, folderPendingRename = folder) }
+    }
+
+    fun dismissRenameFolderDialog() {
+        _uiState.update { it.copy(folderPendingRename = null) }
+    }
+
+    fun renameFolder(
+        folder: DriveFolderItem,
+        newName: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val trimmed = newName.trim()
+        val validationError = FolderHierarchyRules.validateFolderName(trimmed)
+        if (validationError != null) {
+            onResult(false, validationError)
+            return
+        }
+        _uiState.update { it.copy(folderPendingRename = null, folderPendingActions = null) }
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrElse { err ->
+                onResult(false, err.message ?: "Core engine unavailable")
+                return@launch
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.renameFolder(folder.id, trimmed)
+                }
+            }.onSuccess {
+                loadDirectoryInternal(engine, _uiState.value.currentFolderId, showSpinner = false)
+                loadAllFolders()
+                onResult(true, "Renamed to $trimmed")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Failed to rename folder")
+            }
+        }
+    }
+
+    fun openMoveFolderSheet(folder: DriveFolderItem) {
+        _uiState.update { it.copy(folderPendingActions = null, folderPendingMove = folder) }
+        loadAllFolders()
+    }
+
+    fun dismissMoveFolderSheet() {
+        _uiState.update { it.copy(folderPendingMove = null) }
+    }
+
+    fun moveFolder(
+        folder: DriveFolderItem,
+        targetParentId: String?,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        _uiState.update { it.copy(folderPendingMove = null, folderPendingActions = null) }
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrElse { err ->
+                onResult(false, err.message ?: "Core engine unavailable")
+                return@launch
+            }
+            val destLabel = if (targetParentId == null) {
+                "Drive"
+            } else {
+                _uiState.value.allFolders.firstOrNull { it.id == targetParentId }?.name ?: "folder"
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.moveFolder(folder.id, targetParentId)
+                }
+            }.onSuccess {
+                loadDirectoryInternal(engine, _uiState.value.currentFolderId, showSpinner = false)
+                loadAllFolders()
+                onResult(true, "Moved to $destLabel")
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Failed to move folder")
+            }
+        }
+    }
+
+    fun openDeleteFolderDialog(folder: DriveFolderItem) {
+        _uiState.update { it.copy(folderPendingActions = null) }
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrNull() ?: return@launch
+            val stats = withContext(Dispatchers.IO) {
+                runCatching { engine.folderStats(folder.id) }.getOrNull()?.let { s ->
+                    FolderDeleteStats(
+                        subfolderCount = (s.deletedFolders.toInt() - 1).coerceAtLeast(0),
+                        fileCount = s.deletedFiles.toInt(),
+                    )
+                } ?: FolderDeleteStats(0, 0)
+            }
+            _uiState.update { it.copy(folderPendingDelete = folder to stats) }
+        }
+    }
+
+    fun dismissDeleteFolderDialog() {
+        _uiState.update { it.copy(folderPendingDelete = null) }
+    }
+
+    fun deleteFolder(
+        folder: DriveFolderItem,
+        deleteRemote: Boolean,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        _uiState.update { it.copy(folderPendingDelete = null, folderPendingActions = null) }
+        viewModelScope.launch {
+            val engine = container.getEngine().getOrElse { err ->
+                onResult(false, err.message ?: "Core engine unavailable")
+                return@launch
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.deleteFolder(folder.id, deleteRemote)
+                }
+            }.onSuccess { summary ->
+                val targetReloadId = if (_uiState.value.currentFolderId == folder.id) {
+                    folder.parentId
+                } else {
+                    _uiState.value.currentFolderId
+                }
+                _uiState.update { it.copy(currentFolderId = targetReloadId) }
+                loadDirectoryInternal(engine, targetReloadId, showSpinner = false)
+                loadAllFolders()
+                val fileCount = summary.deletedFiles.toInt()
+                val msg = if (fileCount > 0) {
+                    "Deleted folder & $fileCount file${if (fileCount == 1) "" else "s"}"
+                } else {
+                    "Deleted folder \"${folder.name}\""
+                }
+                onResult(true, msg)
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Failed to delete folder")
+            }
+        }
     }
 
     private fun applyChannels(channels: List<FfiRemoteChannel>) {

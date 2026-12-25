@@ -52,8 +52,25 @@ class VaultViewModel(
     @Volatile
     private var backgroundedAtMs: Long? = null
 
+    // Kept transiently in memory only while Vault is unlocked so Settings can wrap it via BiometricPrompt.
+    @Volatile
+    private var sessionPassphrase: CharArray? = null
+
     init {
         refreshStatus()
+    }
+
+    fun getActivePassphraseForBiometricEnroll(): String? =
+        sessionPassphrase?.let { String(it) }
+
+    private fun wipeSessionPassphrase() {
+        sessionPassphrase?.fill('\u0000')
+        sessionPassphrase = null
+    }
+
+    override fun onCleared() {
+        wipeSessionPassphrase()
+        super.onCleared()
     }
 
     fun onPassphraseChanged(value: String) {
@@ -114,6 +131,8 @@ class VaultViewModel(
                     engine.listVaultFiles(200u, 0u).map { it.toDriveItem() }
                 }
             }.onSuccess { items ->
+                wipeSessionPassphrase()
+                sessionPassphrase = passphrase.toCharArray()
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -135,15 +154,20 @@ class VaultViewModel(
     }
 
     fun unlockVault() {
-        val passphrase = _uiState.value.passphraseInput
+        unlockVaultWithPassphrase(_uiState.value.passphraseInput)
+    }
+
+    fun unlockVaultWithPassphrase(passphrase: String, onResult: ((Boolean) -> Unit)? = null) {
         if (passphrase.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "Enter your Vault passphrase") }
+            onResult?.invoke(false)
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val engine = container.getEngine().getOrElse { err ->
                 _uiState.update { it.copy(isBusy = false, errorMessage = err.message) }
+                onResult?.invoke(false)
                 return@launch
             }
             runCatching {
@@ -152,6 +176,8 @@ class VaultViewModel(
                     engine.listVaultFiles(200u, 0u).map { it.toDriveItem() }
                 }
             }.onSuccess { items ->
+                wipeSessionPassphrase()
+                sessionPassphrase = passphrase.toCharArray()
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -163,15 +189,18 @@ class VaultViewModel(
                         errorMessage = null,
                     )
                 }
+                onResult?.invoke(true)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(isBusy = false, errorMessage = err.message ?: "Incorrect passphrase")
                 }
+                onResult?.invoke(false)
             }
         }
     }
 
     fun lockVault(reason: String? = null) {
+        wipeSessionPassphrase()
         viewModelScope.launch {
             val engine = container.getEngine().getOrNull()
             withContext(Dispatchers.IO) { engine?.lockVault() }

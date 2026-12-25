@@ -73,6 +73,47 @@ pub struct ChunkManifest {
     pub parts: Vec<ChunkPart>,
 }
 
+/// Summary returned by folder stats and recursive folder deletion.
+///
+/// `deleted_folders` includes the target folder itself plus all descendant subfolders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FolderDeleteSummary {
+    pub deleted_folders: u32,
+    pub deleted_files: u32,
+}
+
+/// Zero-network local SQLite storage breakdown grouped by file category.
+///
+/// Encrypted Vault files (`is_encrypted = 1`) are counted strictly inside `vault_bytes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct StorageBreakdown {
+    pub total_bytes: u64,
+    pub total_files: u64,
+    pub photos_bytes: u64,
+    pub videos_bytes: u64,
+    pub docs_bytes: u64,
+    pub audio_bytes: u64,
+    pub vault_bytes: u64,
+    pub other_bytes: u64,
+}
+
+impl FileNode {
+    /// Returns all Telegram message IDs backing this file (including split chunk parts).
+    pub fn telegram_message_ids(&self) -> Vec<i64> {
+        let mut ids = vec![self.telegram_message_id];
+        if let Some(ref json) = self.manifest_json {
+            if let Ok(manifest) = serde_json::from_str::<ChunkManifest>(json) {
+                for part in manifest.parts {
+                    if !ids.contains(&part.message_id) {
+                        ids.push(part.message_id);
+                    }
+                }
+            }
+        }
+        ids
+    }
+}
+
 /// Direction of a queued transfer job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drive_core::{
-    current_timestamp_secs, encode_vault_caption, update_caption_virtual_path, AppCredentials,
-    AuthState, ClientConfig, ContinueWatchingEntry, Database, DriveChannel, DriveError, FileNode,
-    FileSortField, FolderNode, GrammersGateway, MediaFilter, MediaStreamReader, PlaybackPosition,
-    ProxyConfig, SchedulerConfig, SortOrder, StorageSource, SyncEngine, TelegramClient,
+    current_timestamp_secs, db::validate_folder_name, encode_vault_caption,
+    update_caption_virtual_path, AppCredentials, AuthState, ClientConfig, ContinueWatchingEntry,
+    Database, DriveChannel, DriveError, FileNode, FileSortField, FolderDeleteSummary, FolderNode,
+    GrammersGateway, MediaFilter, MediaStreamReader, PlaybackPosition, ProxyConfig,
+    SchedulerConfig, SortOrder, StorageBreakdown, StorageSource, SyncEngine, TelegramClient,
     TelegramGateway, TransferDirection, TransferEvent, TransferScheduler, TransferStatus,
     TransferTask, VaultCaptionMeta, VaultSession, VaultStatus, DEFAULT_MAX_PART_BYTES,
 };
@@ -303,6 +304,48 @@ impl From<FolderNode> for FfiFolderNode {
             source: value.source.into(),
             created_at: value.created_at,
             updated_at: value.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct FfiFolderDeleteSummary {
+    pub deleted_folders: u32,
+    pub deleted_files: u32,
+}
+
+impl From<FolderDeleteSummary> for FfiFolderDeleteSummary {
+    fn from(value: FolderDeleteSummary) -> Self {
+        Self {
+            deleted_folders: value.deleted_folders,
+            deleted_files: value.deleted_files,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct FfiStorageBreakdown {
+    pub total_bytes: u64,
+    pub total_files: u64,
+    pub photos_bytes: u64,
+    pub videos_bytes: u64,
+    pub docs_bytes: u64,
+    pub audio_bytes: u64,
+    pub vault_bytes: u64,
+    pub other_bytes: u64,
+}
+
+impl From<StorageBreakdown> for FfiStorageBreakdown {
+    fn from(value: StorageBreakdown) -> Self {
+        Self {
+            total_bytes: value.total_bytes,
+            total_files: value.total_files,
+            photos_bytes: value.photos_bytes,
+            videos_bytes: value.videos_bytes,
+            docs_bytes: value.docs_bytes,
+            audio_bytes: value.audio_bytes,
+            vault_bytes: value.vault_bytes,
+            other_bytes: value.other_bytes,
         }
     }
 }
@@ -766,23 +809,40 @@ impl DriveEngine {
         name: String,
         source: FfiStorageSource,
     ) -> Result<FfiFolderNode, FfiDriveError> {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Err(FfiDriveError::InvalidInput {
-                detail: "folder name must not be empty".into(),
-            });
-        }
+        let trimmed = validate_folder_name(&name)?;
         let now = current_timestamp_secs();
         let node = FolderNode {
             id: Uuid::new_v4().to_string(),
             parent_id: parent_id.filter(|s| !s.trim().is_empty()),
-            name: trimmed.to_string(),
+            name: trimmed,
             source: source.into(),
             created_at: now,
             updated_at: now,
         };
         self.db.upsert_folder(&node)?;
         Ok(node.into())
+    }
+
+    /// Returns exact counts of folders (including `folder_id`) and files inside a folder subtree.
+    pub fn folder_stats(&self, folder_id: String) -> Result<FfiFolderDeleteSummary, FfiDriveError> {
+        Ok(self.db.folder_stats(&folder_id)?.into())
+    }
+
+    /// Computes exact zero-network storage usage grouped by category from SQLite.
+    pub fn get_storage_breakdown(&self) -> Result<FfiStorageBreakdown, FfiDriveError> {
+        Ok(self.db.storage_breakdown()?.into())
+    }
+
+    /// Lists all non-encrypted Drive files across root and nested folders, newest first.
+    pub fn list_all_drive_files(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<FfiFileNode>, FfiDriveError> {
+        let items = self
+            .db
+            .list_all_drive_files(limit as usize, offset as usize)?;
+        Ok(items.into_iter().map(Into::into).collect())
     }
 
     /// Lists files inside `folder_id` (or root when `None`) with pagination.
@@ -1056,38 +1116,7 @@ impl DriveEngine {
         target_folder_id: Option<String>,
     ) -> Result<FfiFileNode, FfiDriveError> {
         let moved = self.db.move_file(&file_id, target_folder_id.as_deref())?;
-
-        let virtual_path = match moved.folder_id.as_deref() {
-            Some(fid) => self.db.resolve_folder_path(fid).ok().and_then(|crumbs| {
-                if crumbs.is_empty() {
-                    None
-                } else {
-                    Some(format!(
-                        "/{}",
-                        crumbs
-                            .into_iter()
-                            .map(|f| f.name)
-                            .collect::<Vec<_>>()
-                            .join("/")
-                    ))
-                }
-            }),
-            None => None,
-        };
-
-        let new_caption = if moved.is_encrypted {
-            Some(encode_vault_caption(
-                None,
-                virtual_path.as_deref(),
-                &VaultCaptionMeta {
-                    original_size: moved.size_bytes,
-                    mime_type: moved.mime_type.clone(),
-                    original_name: moved.name.clone(),
-                },
-            ))
-        } else {
-            update_caption_virtual_path(None, virtual_path.as_deref())
-        };
+        let new_caption = self.build_caption_for_file(&moved);
 
         if let Some(live) = self.live.read().await.as_ref() {
             let _ = live
@@ -1101,6 +1130,63 @@ impl DriveEngine {
         }
 
         Ok(moved.into())
+    }
+
+    /// Renames a virtual folder and best-effort updates Telegram `[td:path=...]` captions
+    /// for all files inside the folder subtree (preserving any Vault tags).
+    pub async fn rename_folder(
+        &self,
+        folder_id: String,
+        new_name: String,
+    ) -> Result<FfiFolderNode, FfiDriveError> {
+        let updated = self.db.rename_folder(&folder_id, &new_name)?;
+        self.sync_folder_subtree_captions(&updated.id).await;
+        Ok(updated.into())
+    }
+
+    /// Moves a virtual folder under `target_parent_id` (or root when `None`), rejecting cycles,
+    /// and best-effort updates Telegram `[td:path=...]` captions for all descendant files.
+    pub async fn move_folder(
+        &self,
+        folder_id: String,
+        target_parent_id: Option<String>,
+    ) -> Result<FfiFolderNode, FfiDriveError> {
+        let updated = self
+            .db
+            .move_folder(&folder_id, target_parent_id.as_deref())?;
+        self.sync_folder_subtree_captions(&updated.id).await;
+        Ok(updated.into())
+    }
+
+    /// Recursively deletes a folder, all descendant subfolders, and all contained files inside
+    /// a single SQLite transaction. When `delete_remote` is true and connected, best-effort
+    /// deletes corresponding Telegram messages (including split chunk parts) in batches.
+    pub async fn delete_folder(
+        &self,
+        folder_id: String,
+        delete_remote: bool,
+    ) -> Result<FfiFolderDeleteSummary, FfiDriveError> {
+        let (_folder_ids, files) = self.db.collect_folder_subtree(&folder_id)?;
+
+        if delete_remote && !files.is_empty() {
+            let mut by_chat: HashMap<i64, Vec<i64>> = HashMap::new();
+            for file in &files {
+                let entry = by_chat.entry(file.telegram_chat_id).or_default();
+                for msg_id in file.telegram_message_ids() {
+                    if !entry.contains(&msg_id) {
+                        entry.push(msg_id);
+                    }
+                }
+            }
+            if let Some(live) = self.live.read().await.as_ref() {
+                for (chat_id, msg_ids) in by_chat {
+                    let _ = live.gateway.delete_messages(chat_id, &msg_ids).await;
+                }
+            }
+        }
+
+        let summary = self.db.delete_folder_recursive(&folder_id)?;
+        Ok(summary.into())
     }
 
     /// Lists owned/administrated Telegram channels usable as Drive storage roots.
@@ -1460,6 +1546,64 @@ impl DriveEngine {
             if let Some(ref listener) = *guard {
                 listener.on_event(event.into());
             }
+        }
+    }
+
+    fn build_caption_for_file(&self, file: &FileNode) -> Option<String> {
+        let virtual_path = match file.folder_id.as_deref() {
+            Some(fid) => self.db.resolve_folder_path(fid).ok().and_then(|crumbs| {
+                if crumbs.is_empty() {
+                    None
+                } else {
+                    Some(format!(
+                        "/{}",
+                        crumbs
+                            .into_iter()
+                            .map(|f| f.name)
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    ))
+                }
+            }),
+            None => None,
+        };
+
+        if file.is_encrypted {
+            Some(encode_vault_caption(
+                None,
+                virtual_path.as_deref(),
+                &VaultCaptionMeta {
+                    original_size: file.size_bytes,
+                    mime_type: file.mime_type.clone(),
+                    original_name: file.name.clone(),
+                },
+            ))
+        } else {
+            update_caption_virtual_path(None, virtual_path.as_deref())
+        }
+    }
+
+    async fn sync_folder_subtree_captions(&self, folder_id: &str) {
+        let Ok((_, files)) = self.db.collect_folder_subtree(folder_id) else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let guard = self.live.read().await;
+        let Some(live) = guard.as_ref() else {
+            return;
+        };
+        for file in &files {
+            let new_caption = self.build_caption_for_file(file);
+            let _ = live
+                .gateway
+                .update_message_caption(
+                    file.telegram_chat_id,
+                    file.telegram_message_id,
+                    new_caption.as_deref(),
+                )
+                .await;
         }
     }
 }

@@ -1,14 +1,9 @@
 package com.mxxjid.telegramdrive.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,10 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,9 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
-import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 
 @Immutable
 enum class DriveTab(
@@ -61,20 +54,19 @@ enum class DriveTab(
 ) {
     Drive("drive", "Drive", Icons.Rounded.Folder),
     Media("media", "Media", Icons.Rounded.PhotoLibrary),
-    Transfers("transfers", "Transfers", Icons.Rounded.SwapVert),
+    Docs("docs", "Docs", Icons.Rounded.Description),
     Vault("vault", "Vault", Icons.Rounded.Lock),
 }
 
 /**
  * Flagship floating capsule navigation bar with vivid solid icons, sliding active pill indicator,
- * spring icon scaling, native haptic ticks, and live transfer counter badge.
+ * spring icon scaling, and native haptic ticks across the 4 primary content tabs.
  */
 @Composable
 fun FloatingNavBar(
     selectedTab: DriveTab,
     onTabSelected: (DriveTab) -> Unit,
     modifier: Modifier = Modifier,
-    activeTransferCount: Int = 0,
 ) {
     val colors = DriveTheme.colors
     val tabs = DriveTab.entries
@@ -180,37 +172,6 @@ fun FloatingNavBar(
                                             scaleY = iconScale
                                         },
                                 )
-                                if (tab == DriveTab.Transfers) {
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = activeTransferCount > 0,
-                                        enter = fadeIn() + scaleIn(initialScale = 0.5f),
-                                        exit = fadeOut() + scaleOut(targetScale = 0.5f),
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 9.dp, y = (-4).dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .height(16.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.accent)
-                                                .border(1.5.dp, colors.surfaceElevated, CircleShape)
-                                                .padding(horizontal = 4.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = if (activeTransferCount > 9) "9+" else activeTransferCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle).copy(
-                                                    fontSize = 9.sp,
-                                                    lineHeight = 10.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                ),
-                                                color = colors.onAccent,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
                             }
                             Text(
                                 text = tab.label,

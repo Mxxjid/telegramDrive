@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.mxxjid.telegramdrive.core.preferences.DefaultDriveLayout
 import com.mxxjid.telegramdrive.core.preferences.LockTimeout
 import com.mxxjid.telegramdrive.core.preferences.ThemeMode
+import com.mxxjid.telegramdrive.core.security.BiometricHelper
 import com.mxxjid.telegramdrive.di.AppContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,15 +36,30 @@ data class StorageUsageSnapshot(
 )
 
 @Immutable
+data class CloudStorageSnapshot(
+    val totalBytes: Long = 0L,
+    val totalFiles: Long = 0L,
+    val photosBytes: Long = 0L,
+    val videosBytes: Long = 0L,
+    val docsBytes: Long = 0L,
+    val audioBytes: Long = 0L,
+    val vaultBytes: Long = 0L,
+    val otherBytes: Long = 0L,
+)
+
+@Immutable
 data class SettingsUiState(
     val rustCoreVersion: String = "—",
     val hasBuiltInCredentials: Boolean = false,
     val hasStoredPin: Boolean = false,
+    val isBiometricAvailable: Boolean = false,
+    val hasVaultBiometricBlob: Boolean = false,
     val pinFlowMode: PinFlowMode = PinFlowMode.None,
     val pinPendingFirst: String = "",
     val pinError: String? = null,
     val pinErrorNonce: Int = 0,
     val storage: StorageUsageSnapshot = StorageUsageSnapshot(),
+    val cloudStorage: CloudStorageSnapshot = CloudStorageSnapshot(),
     val showSignOutDialog: Boolean = false,
     val notice: String? = null,
 )
@@ -62,20 +78,84 @@ class SettingsViewModel(
 
     fun refreshMetadata() {
         viewModelScope.launch {
-            val (coreVersion, hasBuiltIn, hasPin, storage) = withContext(Dispatchers.IO) {
-                val info = container.getEngine().getOrNull()?.let { engine ->
-                    runCatching { engine.engineInfo() }.getOrNull()
+            val data = withContext(Dispatchers.IO) {
+                val engine = container.getEngine().getOrNull()
+                val info = engine?.let { runCatching { it.engineInfo() }.getOrNull() }
+                val breakdown = engine?.let { runCatching { it.getStorageBreakdown() }.getOrNull() }
+                val cloud = if (breakdown != null) {
+                    CloudStorageSnapshot(
+                        totalBytes = breakdown.totalBytes.toLong(),
+                        totalFiles = breakdown.totalFiles.toLong(),
+                        photosBytes = breakdown.photosBytes.toLong(),
+                        videosBytes = breakdown.videosBytes.toLong(),
+                        docsBytes = breakdown.docsBytes.toLong(),
+                        audioBytes = breakdown.audioBytes.toLong(),
+                        vaultBytes = breakdown.vaultBytes.toLong(),
+                        otherBytes = breakdown.otherBytes.toLong(),
+                    )
+                } else {
+                    CloudStorageSnapshot()
                 }
                 val pinExists = container.securePrefs.loadAppLockPinRecord() != null
+                val bioAvailable = BiometricHelper.isStrongBiometricAvailable(context)
+                val vaultBioBlob = container.securePrefs.loadVaultBiometricBlob() != null
                 val usage = computeStorageUsage()
-                Quad(info?.version ?: "—", info?.hasBuiltInCredentials ?: false, pinExists, usage)
+                MetaSnapshot(
+                    coreVersion = info?.version ?: "—",
+                    hasBuiltIn = info?.hasBuiltInCredentials ?: false,
+                    hasPin = pinExists,
+                    bioAvailable = bioAvailable,
+                    hasVaultBioBlob = vaultBioBlob,
+                    storage = usage,
+                    cloudStorage = cloud,
+                )
             }
             _uiState.update {
                 it.copy(
-                    rustCoreVersion = coreVersion,
-                    hasBuiltInCredentials = hasBuiltIn,
-                    hasStoredPin = hasPin,
-                    storage = storage,
+                    rustCoreVersion = data.coreVersion,
+                    hasBuiltInCredentials = data.hasBuiltIn,
+                    hasStoredPin = data.hasPin,
+                    isBiometricAvailable = data.bioAvailable,
+                    hasVaultBiometricBlob = data.hasVaultBioBlob,
+                    storage = data.storage,
+                    cloudStorage = data.cloudStorage,
+                )
+            }
+        }
+    }
+
+    fun setAppLockBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.appPreferences.setAppLockBiometricEnabled(enabled)
+        }
+    }
+
+    fun saveVaultBiometricBlob(blob: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.securePrefs.saveVaultBiometricBlob(blob)
+            }
+            container.appPreferences.setVaultBiometricEnabled(true)
+            _uiState.update {
+                it.copy(
+                    hasVaultBiometricBlob = true,
+                    notice = "Vault biometrics enabled",
+                )
+            }
+        }
+    }
+
+    fun disableVaultBiometrics(notice: String? = "Vault biometrics disabled") {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.securePrefs.saveVaultBiometricBlob(null)
+                BiometricHelper.clearVaultBiometricKey()
+            }
+            container.appPreferences.setVaultBiometricEnabled(false)
+            _uiState.update {
+                it.copy(
+                    hasVaultBiometricBlob = false,
+                    notice = notice,
                 )
             }
         }
@@ -179,6 +259,7 @@ class SettingsViewModel(
                 verifyExistingPin(pin) {
                     container.securePrefs.saveAppLockPinRecord(null)
                     container.appPreferences.setAppLockEnabled(false)
+                    container.appPreferences.setAppLockBiometricEnabled(false)
                     _uiState.update {
                         it.copy(
                             hasStoredPin = false,
@@ -265,7 +346,15 @@ class SettingsViewModel(
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class MetaSnapshot(
+        val coreVersion: String,
+        val hasBuiltIn: Boolean,
+        val hasPin: Boolean,
+        val bioAvailable: Boolean,
+        val hasVaultBioBlob: Boolean,
+        val storage: StorageUsageSnapshot,
+        val cloudStorage: CloudStorageSnapshot,
+    )
 
     class Factory(
         private val context: Context,

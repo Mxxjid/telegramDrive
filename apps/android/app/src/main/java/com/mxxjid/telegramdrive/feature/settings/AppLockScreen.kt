@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +67,8 @@ fun AppLockScreen(
     minDigits: Int = AppLockManager.MIN_PIN_LENGTH,
     maxDigits: Int = AppLockManager.MAX_PIN_LENGTH,
     showSubmitButton: Boolean = false,
+    biometricEnabled: Boolean = false,
+    onBiometricClick: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
     onPinComplete: (String) -> Unit,
 ) {
@@ -74,6 +77,12 @@ fun AppLockScreen(
     val scope = rememberCoroutineScope()
     var pin by remember(title, errorNonce) { mutableStateOf("") }
     val shakeOffset = remember { Animatable(0f) }
+
+    LaunchedEffect(biometricEnabled) {
+        if (biometricEnabled && onBiometricClick != null) {
+            onBiometricClick()
+        }
+    }
 
     LaunchedEffect(errorNonce) {
         if (errorNonce > 0) {
@@ -247,16 +256,36 @@ fun AppLockScreen(
                         modifier = Modifier.size(74.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (pin.length >= minDigits) {
-                            TextButton(
-                                onClick = { onPinComplete(pin) },
-                                modifier = Modifier.pressScale(pressedScale = 0.90f, hapticOnPress = true),
-                            ) {
-                                Text(
-                                    text = "OK",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.accent,
-                                )
+                        when {
+                            pin.length >= minDigits -> {
+                                TextButton(
+                                    onClick = { onPinComplete(pin) },
+                                    modifier = Modifier.pressScale(pressedScale = 0.90f, hapticOnPress = true),
+                                ) {
+                                    Text(
+                                        text = "OK",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.accent,
+                                    )
+                                }
+                            }
+                            biometricEnabled && onBiometricClick != null -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .pressScale(pressedScale = 0.90f, hapticOnPress = true)
+                                        .clip(CircleShape)
+                                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f))
+                                        .clickable(onClick = onBiometricClick),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fingerprint,
+                                        contentDescription = "Unlock with biometrics",
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
                             }
                         }
                     }

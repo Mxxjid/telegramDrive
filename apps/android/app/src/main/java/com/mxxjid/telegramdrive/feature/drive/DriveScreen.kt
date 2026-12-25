@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -78,6 +79,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -99,6 +102,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -171,6 +175,17 @@ fun DriveBrowserScreen(
     onConfirmMoveFile: (DriveFileItem, String?) -> Unit,
     onRequestDeleteFile: (DriveFileItem?) -> Unit,
     onConfirmDeleteFile: (DriveFileItem, Boolean) -> Unit,
+    onOpenFolderActions: (DriveFolderItem) -> Unit,
+    onDismissFolderActions: () -> Unit,
+    onRequestRenameFolder: (DriveFolderItem) -> Unit,
+    onDismissRenameFolder: () -> Unit,
+    onConfirmRenameFolder: (DriveFolderItem, String) -> Unit,
+    onRequestMoveFolder: (DriveFolderItem) -> Unit,
+    onDismissMoveFolder: () -> Unit,
+    onConfirmMoveFolder: (DriveFolderItem, String?) -> Unit,
+    onRequestDeleteFolder: (DriveFolderItem) -> Unit,
+    onDismissDeleteFolder: () -> Unit,
+    onConfirmDeleteFolder: (DriveFolderItem, Boolean) -> Unit,
     onAccountSheetVisible: (Boolean) -> Unit,
     onOpenProxySheet: () -> Unit,
     onDismissProxySheet: () -> Unit,
@@ -574,6 +589,11 @@ fun DriveBrowserScreen(
                                             FolderTile(
                                                 folder = folder,
                                                 onClick = { onOpenFolder(folder) },
+                                                onMoreClick = { onOpenFolderActions(folder) },
+                                                onLongPress = {
+                                                    haptics.longPress()
+                                                    onOpenFolderActions(folder)
+                                                },
                                                 modifier = Modifier.animateItem(),
                                             )
                                         }
@@ -625,6 +645,11 @@ fun DriveBrowserScreen(
                                             FolderRowList(
                                                 folder = folder,
                                                 onClick = { onOpenFolder(folder) },
+                                                onMoreClick = { onOpenFolderActions(folder) },
+                                                onLongPress = {
+                                                    haptics.longPress()
+                                                    onOpenFolderActions(folder)
+                                                },
                                                 modifier = Modifier.animateItem(),
                                             )
                                         }
@@ -769,6 +794,46 @@ fun DriveBrowserScreen(
         )
     }
 
+    state.folderPendingActions?.let { folder ->
+        FolderActionsBottomSheet(
+            folder = folder,
+            onDismiss = onDismissFolderActions,
+            onRename = { onRequestRenameFolder(folder) },
+            onMove = { onRequestMoveFolder(folder) },
+            onDelete = { onRequestDeleteFolder(folder) },
+        )
+    }
+
+    state.folderPendingRename?.let { folder ->
+        RenameFolderDialog(
+            folder = folder,
+            onDismiss = onDismissRenameFolder,
+            onConfirm = { newName -> onConfirmRenameFolder(folder, newName) },
+        )
+    }
+
+    state.folderPendingMove?.let { folder ->
+        MoveFolderBottomSheet(
+            folder = folder,
+            allFolders = state.allFolders,
+            onDismiss = onDismissMoveFolder,
+            onNewFolder = { onNewFolderDialogVisible(true) },
+            onSelectDestination = { targetParentId ->
+                haptics.confirm()
+                onConfirmMoveFolder(folder, targetParentId)
+            },
+        )
+    }
+
+    state.folderPendingDelete?.let { (folder, stats) ->
+        DeleteFolderDialog(
+            folder = folder,
+            stats = stats,
+            onDismiss = onDismissDeleteFolder,
+            onConfirm = { deleteRemote -> onConfirmDeleteFolder(folder, deleteRemote) },
+        )
+    }
+
     if (state.showAccountSheet) {
         AccountConnectionSheet(
             authState = authState,
@@ -817,10 +882,13 @@ private fun SectionMicroHeader(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderTile(
     folder: DriveFolderItem,
     onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = DriveTheme.colors
@@ -831,7 +899,7 @@ private fun FolderTile(
             .clip(RoundedCornerShape(16.dp))
             .background(colors.card)
             .border(0.5.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
         Box(
             modifier = Modifier
@@ -848,24 +916,42 @@ private fun FolderTile(
             )
         }
         HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = Formatters.cleanDisplayName(folder.name),
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Folder",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-                maxLines = 1,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = Formatters.cleanDisplayName(folder.name),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Folder",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .pressScale(pressedScale = 0.86f)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Folder options",
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
         }
     }
 }
@@ -951,10 +1037,13 @@ private fun FileCardGrid(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderRowList(
     folder: DriveFolderItem,
     onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = DriveTheme.colors
@@ -966,8 +1055,8 @@ private fun FolderRowList(
             .clip(RoundedCornerShape(14.dp))
             .background(colors.card)
             .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -993,12 +1082,17 @@ private fun FolderRowList(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(18.dp),
-        )
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.pressScale(pressedScale = 0.88f),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Folder actions",
+                tint = colors.textMuted,
+                modifier = Modifier.size(19.dp),
+            )
+        }
     }
 }
 
@@ -1280,7 +1374,7 @@ private fun CreateActionTile(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FileDetailsSheet(
+fun FileDetailsSheet(
     file: DriveFileItem,
     folderPath: String,
     imageLoader: ImageLoader,
@@ -1289,6 +1383,7 @@ private fun FileDetailsSheet(
     onDownload: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onShare: (() -> Unit)? = null,
 ) {
     val colors = DriveTheme.colors
     val haptics = LocalAppHaptics.current
@@ -1402,6 +1497,19 @@ private fun FileDetailsSheet(
                     onDownload()
                 },
             )
+            if (onShare != null) {
+                HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                ProfileMenuRow(
+                    icon = Icons.Rounded.ChevronRight,
+                    title = "Download & Share",
+                    trailing = null,
+                    tint = colors.textPrimary,
+                    onClick = {
+                        haptics.tap()
+                        onShare()
+                    },
+                )
+            }
             HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
             ProfileMenuRow(
                 icon = Icons.AutoMirrored.Rounded.DriveFileMove,
@@ -1431,7 +1539,7 @@ private fun FileDetailsSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoveFileBottomSheet(
+fun MoveFileBottomSheet(
     file: DriveFileItem,
     allFolders: List<DriveFolderItem>,
     onDismiss: () -> Unit,
@@ -1555,6 +1663,8 @@ private fun MoveDestinationRow(
     title: String,
     subtitle: String?,
     isCurrent: Boolean,
+    enabled: Boolean = true,
+    disabledLabel: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = DriveTheme.colors
@@ -1562,8 +1672,9 @@ private fun MoveDestinationRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .pressScale(pressedScale = 0.985f, hapticOnPress = true)
-            .clickable(onClick = onClick)
+            .alpha(if (enabled) 1f else 0.42f)
+            .pressScale(enabled = enabled, pressedScale = 0.985f, hapticOnPress = enabled)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1594,21 +1705,364 @@ private fun MoveDestinationRow(
                 )
             }
         }
-        if (isCurrent) {
-            Text(
-                text = "Current",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.accent,
-                modifier = Modifier.padding(end = 6.dp),
-            )
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Current folder",
+        when {
+            !enabled && !disabledLabel.isNullOrBlank() -> {
+                Text(
+                    text = disabledLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                )
+            }
+            isCurrent -> {
+                Text(
+                    text = "Current",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Current folder",
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderActionsBottomSheet(
+    folder: DriveFolderItem,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(bottom = 12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Folder",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.Rounded.Edit,
+                title = "Rename Folder",
+                trailing = null,
                 tint = colors.accent,
-                modifier = Modifier.size(18.dp),
+                onClick = {
+                    haptics.tap()
+                    onRename()
+                },
+            )
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                title = "Move Folder",
+                trailing = null,
+                tint = colors.textPrimary,
+                onClick = {
+                    haptics.tap()
+                    onMove()
+                },
+            )
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            ProfileMenuRow(
+                icon = Icons.Rounded.Delete,
+                title = "Delete Folder",
+                trailing = null,
+                tint = colors.error,
+                titleColor = colors.error,
+                onClick = {
+                    haptics.tap()
+                    onDelete()
+                },
             )
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoveFolderBottomSheet(
+    folder: DriveFolderItem,
+    allFolders: List<DriveFolderItem>,
+    onDismiss: () -> Unit,
+    onNewFolder: () -> Unit,
+    onSelectDestination: (String?) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val folderMap = remember(allFolders) { allFolders.associateBy { it.id } }
+    val excludedIds = remember(folder.id, allFolders) {
+        FolderHierarchyRules.excludedIdsForMove(folder.id, allFolders)
+    }
+
+    fun buildFolderSubtitle(item: DriveFolderItem): String {
+        val parts = mutableListOf<String>()
+        var cursor = item.parentId?.let { folderMap[it] }
+        var guard = 0
+        while (cursor != null && guard < 12) {
+            parts.add(cursor.name)
+            cursor = cursor.parentId?.let { folderMap[it] }
+            guard++
+        }
+        return if (parts.isEmpty()) "Drive" else parts.reversed().joinToString(" / ")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceElevated,
+        scrimColor = Color.Black.copy(alpha = if (colors.isLight) 0.40f else 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Move folder",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        onNewFolder()
+                    },
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("New Folder", fontWeight = FontWeight.Bold)
+                }
+            }
+            HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+            ) {
+                item(key = "move-folder-root") {
+                    val isCurrent = folder.parentId == null
+                    MoveDestinationRow(
+                        icon = Icons.Rounded.Home,
+                        title = "Drive (Root)",
+                        subtitle = null,
+                        isCurrent = isCurrent,
+                        onClick = {
+                            if (!isCurrent) onSelectDestination(null) else onDismiss()
+                        },
+                    )
+                    if (allFolders.isNotEmpty()) {
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    }
+                }
+                items(allFolders.size, key = { idx -> "move-folder-${allFolders[idx].id}" }) { idx ->
+                    val dest = allFolders[idx]
+                    val isExcluded = dest.id in excludedIds
+                    val isCurrent = folder.parentId == dest.id
+                    MoveDestinationRow(
+                        icon = Icons.Rounded.Folder,
+                        title = dest.name,
+                        subtitle = buildFolderSubtitle(dest),
+                        isCurrent = isCurrent,
+                        enabled = !isExcluded,
+                        disabledLabel = if (dest.id == folder.id) "Self" else "Inside",
+                        onClick = {
+                            if (!isExcluded && !isCurrent) {
+                                onSelectDestination(dest.id)
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                    )
+                    if (idx < allFolders.lastIndex) {
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameFolderDialog(
+    folder: DriveFolderItem,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    var value by remember(folder.id) { mutableStateOf(folder.name) }
+    val errorText = remember(value) { FolderHierarchyRules.validateFolderName(value) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Rename Folder", color = colors.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    placeholder = { Text("Folder name", color = colors.textMuted) },
+                    isError = errorText != null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = obsidianFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (errorText != null) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(value.trim()) },
+                enabled = errorText == null && value.trim() != folder.name,
+            ) {
+                Text("Rename", color = colors.accent, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DeleteFolderDialog(
+    folder: DriveFolderItem,
+    stats: FolderDeleteStats,
+    onDismiss: () -> Unit,
+    onConfirm: (Boolean) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    var deleteRemote by remember(folder.id) { mutableStateOf(false) }
+    val message = remember(folder.name, stats) {
+        FolderHierarchyRules.formatDeleteSummary(folder.name, stats)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Delete Folder?", color = colors.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(message, color = colors.textSecondary)
+                if (stats.fileCount > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { deleteRemote = !deleteRemote }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = deleteRemote,
+                            onCheckedChange = { deleteRemote = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = colors.error,
+                                checkmarkColor = Color.White,
+                                uncheckedColor = colors.textMuted,
+                            ),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Also delete files from Telegram",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(deleteRemote) }) {
+                Text("Delete", color = colors.error, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textSecondary)
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1832,7 +2286,7 @@ private fun TextInputDialog(
 }
 
 @Composable
-private fun DeleteFileDialog(
+fun DeleteFileDialog(
     file: DriveFileItem,
     onDismiss: () -> Unit,
     onRemoveLocally: () -> Unit,

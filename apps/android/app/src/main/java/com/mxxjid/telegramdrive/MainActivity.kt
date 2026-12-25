@@ -1,10 +1,8 @@
 package com.mxxjid.telegramdrive
 
-import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -44,14 +44,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mxxjid.telegramdrive.core.preferences.AppPreferencesState
+import com.mxxjid.telegramdrive.core.security.BiometricHelper
 import com.mxxjid.telegramdrive.core.transfer.TransferDir
 import com.mxxjid.telegramdrive.core.transfer.TransferState
 import com.mxxjid.telegramdrive.di.AppContainer
 import com.mxxjid.telegramdrive.feature.auth.AuthScreen
 import com.mxxjid.telegramdrive.feature.auth.AuthViewModel
+import com.mxxjid.telegramdrive.feature.docs.DocKind
+import com.mxxjid.telegramdrive.feature.docs.DocsTabScreen
+import com.mxxjid.telegramdrive.feature.docs.DocsViewModel
+import com.mxxjid.telegramdrive.feature.drive.DeleteFileDialog
 import com.mxxjid.telegramdrive.feature.drive.DriveBrowserScreen
 import com.mxxjid.telegramdrive.feature.drive.DriveFileItem
 import com.mxxjid.telegramdrive.feature.drive.DriveViewModel
+import com.mxxjid.telegramdrive.feature.drive.FileDetailsSheet
+import com.mxxjid.telegramdrive.feature.drive.MoveFileBottomSheet
 import com.mxxjid.telegramdrive.feature.media.MediaTimelineScreen
 import com.mxxjid.telegramdrive.feature.media.MediaViewModel
 import com.mxxjid.telegramdrive.feature.media.PdfViewerScreen
@@ -62,23 +69,26 @@ import com.mxxjid.telegramdrive.feature.settings.AppLockManager
 import com.mxxjid.telegramdrive.feature.settings.AppLockScreen
 import com.mxxjid.telegramdrive.feature.settings.SettingsScreen
 import com.mxxjid.telegramdrive.feature.settings.SettingsViewModel
-import com.mxxjid.telegramdrive.feature.transfers.TransfersTabScreen
+import com.mxxjid.telegramdrive.feature.transfers.FloatingTransferPill
+import com.mxxjid.telegramdrive.feature.transfers.TransfersBottomSheet
 import com.mxxjid.telegramdrive.feature.vault.VaultTabScreen
 import com.mxxjid.telegramdrive.feature.vault.VaultTabStatus
 import com.mxxjid.telegramdrive.feature.vault.VaultViewModel
 import com.mxxjid.telegramdrive.ui.components.AppToastHost
 import com.mxxjid.telegramdrive.ui.components.DriveTab
 import com.mxxjid.telegramdrive.ui.components.FloatingNavBar
+import com.mxxjid.telegramdrive.ui.components.LocalAppHaptics
 import com.mxxjid.telegramdrive.ui.components.LocalToastController
 import com.mxxjid.telegramdrive.ui.components.ProvideAppHaptics
 import com.mxxjid.telegramdrive.ui.components.ToastController
+import com.mxxjid.telegramdrive.ui.components.ToastType
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TelegramDriveTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -94,35 +104,43 @@ class MainActivity : ComponentActivity() {
             )
             TelegramDriveTheme(themeMode = prefs.themeMode) {
                 ProvideAppHaptics(enabled = prefs.hapticsEnabled) {
-                val toastController = remember { ToastController() }
-                androidx.compose.runtime.CompositionLocalProvider(
-                    LocalToastController provides toastController,
-                ) {
-                val authViewModel: AuthViewModel = viewModel(
-                    factory = AuthViewModel.Factory(appContainer),
-                )
-                val driveViewModel: DriveViewModel = viewModel(
-                    factory = DriveViewModel.Factory(appContainer),
-                )
-                val mediaViewModel: MediaViewModel = viewModel(
-                    factory = MediaViewModel.Factory(appContainer),
-                )
-                val vaultViewModel: VaultViewModel = viewModel(
-                    factory = VaultViewModel.Factory(appContainer),
-                )
-                val settingsViewModel: SettingsViewModel = viewModel(
-                    factory = SettingsViewModel.Factory(this, appContainer),
-                )
-                TelegramDriveRoot(
-                    appContainer = appContainer,
-                    prefs = prefs,
-                    authViewModel = authViewModel,
-                    driveViewModel = driveViewModel,
-                    mediaViewModel = mediaViewModel,
-                    vaultViewModel = vaultViewModel,
-                    settingsViewModel = settingsViewModel,
-                )
-                }
+                    val toastController = remember { ToastController() }
+                    CompositionLocalProvider(LocalToastController provides toastController) {
+                        val authViewModel: AuthViewModel = viewModel(
+                            factory = AuthViewModel.Factory(appContainer),
+                        )
+                        val driveViewModel: DriveViewModel = viewModel(
+                            factory = DriveViewModel.Factory(appContainer),
+                        )
+                        val mediaViewModel: MediaViewModel = viewModel(
+                            factory = MediaViewModel.Factory(appContainer),
+                        )
+                        val docsViewModel: DocsViewModel = viewModel(
+                            factory = DocsViewModel.Factory(appContainer),
+                        )
+                        val vaultViewModel: VaultViewModel = viewModel(
+                            factory = VaultViewModel.Factory(appContainer),
+                        )
+                        val settingsViewModel: SettingsViewModel = viewModel(
+                            factory = SettingsViewModel.Factory(this, appContainer),
+                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            TelegramDriveRoot(
+                                appContainer = appContainer,
+                                prefs = prefs,
+                                authViewModel = authViewModel,
+                                driveViewModel = driveViewModel,
+                                mediaViewModel = mediaViewModel,
+                                docsViewModel = docsViewModel,
+                                vaultViewModel = vaultViewModel,
+                                settingsViewModel = settingsViewModel,
+                            )
+                            AppToastHost(
+                                controller = toastController,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -136,6 +154,7 @@ private fun TelegramDriveRoot(
     authViewModel: AuthViewModel,
     driveViewModel: DriveViewModel,
     mediaViewModel: MediaViewModel,
+    docsViewModel: DocsViewModel,
     vaultViewModel: VaultViewModel,
     settingsViewModel: SettingsViewModel,
 ) {
@@ -143,7 +162,9 @@ private fun TelegramDriveRoot(
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val transferCoordinator = appContainer.transferCoordinator
     val lifecycleOwner = LocalLifecycleOwner.current
-    val activity = LocalContext.current as? Activity
+    val activity = LocalContext.current as? FragmentActivity
+    val haptics = LocalAppHaptics.current
+    val toast = LocalToastController.current
     val scope = rememberCoroutineScope()
 
     var appLocked by remember { mutableStateOf(false) }
@@ -161,7 +182,14 @@ private fun TelegramDriveRoot(
     }
 
     // Background lifecycle auto-lock for BOTH App Lock PIN and encrypted Vault.
-    DisposableEffect(lifecycleOwner, vaultViewModel, prefs.appLockEnabled, prefs.appLockTimeout, prefs.vaultAutoLockTimeout, settingsState.hasStoredPin) {
+    DisposableEffect(
+        lifecycleOwner,
+        vaultViewModel,
+        prefs.appLockEnabled,
+        prefs.appLockTimeout,
+        prefs.vaultAutoLockTimeout,
+        settingsState.hasStoredPin,
+    ) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
@@ -199,11 +227,34 @@ private fun TelegramDriveRoot(
 
     when {
         appLocked -> {
+            val canUseAppLockBio = prefs.appLockBiometricEnabled &&
+                settingsState.isBiometricAvailable &&
+                activity != null
             AppLockScreen(
                 title = "Unlock Telegram Drive",
                 subtitle = "Enter your App Lock PIN",
                 errorMessage = appLockError,
                 errorNonce = appLockErrorNonce,
+                biometricEnabled = canUseAppLockBio,
+                onBiometricClick = if (canUseAppLockBio && activity != null) {
+                    {
+                        BiometricHelper.authenticateAppLock(
+                            activity = activity,
+                            onSuccess = {
+                                haptics.confirm()
+                                appLocked = false
+                                appLockError = null
+                            },
+                            onError = { err ->
+                                if (!err.isNullOrBlank()) {
+                                    appLockError = err
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    null
+                },
                 onPinComplete = { pin ->
                     scope.launch {
                         val valid = withContext(Dispatchers.IO) {
@@ -212,6 +263,7 @@ private fun TelegramDriveRoot(
                             AppLockManager.verifyPin(pin, record)
                         }
                         if (valid) {
+                            haptics.confirm()
                             appLocked = false
                             appLockError = null
                         } else {
@@ -273,6 +325,7 @@ private fun TelegramDriveRoot(
 
             val driveState by driveViewModel.uiState.collectAsStateWithLifecycle()
             val mediaState by mediaViewModel.uiState.collectAsStateWithLifecycle()
+            val docsState by docsViewModel.uiState.collectAsStateWithLifecycle()
             val vaultState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val transfers by transferCoordinator.transfers.collectAsStateWithLifecycle()
             val transferNotice by transferCoordinator.lastNotice.collectAsStateWithLifecycle()
@@ -280,6 +333,8 @@ private fun TelegramDriveRoot(
             var activeViewer by remember { mutableStateOf<MediaViewerTarget?>(null) }
             var activePhotoGallery by remember { mutableStateOf<Pair<List<MediaViewerTarget>, Int>?>(null) }
             var showSettings by remember { mutableStateOf(false) }
+            var showTransfersSheet by remember { mutableStateOf(false) }
+            var selectedDocForSheet by remember { mutableStateOf<DriveFileItem?>(null) }
 
             val completedUploads = transfers.count {
                 it.status == TransferState.Completed && it.direction == TransferDir.Upload
@@ -288,6 +343,7 @@ private fun TelegramDriveRoot(
                 if (completedUploads > 0) {
                     driveViewModel.reloadCurrentDirectory()
                     mediaViewModel.load(showSpinner = false)
+                    docsViewModel.load(showSpinner = false)
                     vaultViewModel.refreshFilesOnly()
                 }
             }
@@ -348,16 +404,22 @@ private fun TelegramDriveRoot(
                 }
             }
 
+            val performSignOut: () -> Unit = {
+                showSettings = false
+                settingsViewModel.disableVaultBiometrics(notice = null)
+                vaultViewModel.lockVault()
+                authViewModel.signOut()
+            }
+
             val openSettingsScreen: () -> Unit = {
                 settingsViewModel.refreshMetadata()
                 showSettings = true
             }
 
-            val activeTransferCount = transfers.count {
-                it.status == TransferState.Running ||
-                    it.status == TransferState.Queued ||
-                    it.status == TransferState.RateLimited
-            }
+            val canUseVaultBio = prefs.vaultBiometricEnabled &&
+                settingsState.hasVaultBiometricBlob &&
+                settingsState.isBiometricAvailable &&
+                activity != null
 
             Box(
                 modifier = Modifier
@@ -389,6 +451,7 @@ private fun TelegramDriveRoot(
                             onRefresh = {
                                 driveViewModel.refresh(isOnline)
                                 mediaViewModel.load(showSpinner = false)
+                                docsViewModel.load(showSpinner = false)
                             },
                             onCreateSheetVisible = driveViewModel::setCreateSheetVisible,
                             onNewFolderDialogVisible = driveViewModel::setNewFolderDialogVisible,
@@ -402,19 +465,50 @@ private fun TelegramDriveRoot(
                             onRequestMoveFile = driveViewModel::openMoveSheet,
                             onDismissMoveSheet = driveViewModel::dismissMoveSheet,
                             onConfirmMoveFile = { file, targetFolderId ->
-                                driveViewModel.moveFile(file, targetFolderId)
+                                driveViewModel.moveFile(file, targetFolderId) { msg ->
+                                    haptics.confirm()
+                                    toast.show(msg, ToastType.Success)
+                                }
                             },
                             onRequestDeleteFile = driveViewModel::setFilePendingDelete,
-                            onConfirmDeleteFile = driveViewModel::deleteFile,
+                            onConfirmDeleteFile = { file, deleteRemote ->
+                                driveViewModel.deleteFile(file, deleteRemote)
+                                docsViewModel.load(showSpinner = false)
+                            },
+                            onOpenFolderActions = driveViewModel::openFolderActions,
+                            onDismissFolderActions = driveViewModel::dismissFolderActions,
+                            onRequestRenameFolder = driveViewModel::openRenameFolderDialog,
+                            onDismissRenameFolder = driveViewModel::dismissRenameFolderDialog,
+                            onConfirmRenameFolder = { folder, newName ->
+                                driveViewModel.renameFolder(folder, newName) { ok, msg ->
+                                    if (ok) haptics.confirm() else haptics.reject()
+                                    toast.show(msg, if (ok) ToastType.Success else ToastType.Error)
+                                }
+                            },
+                            onRequestMoveFolder = driveViewModel::openMoveFolderSheet,
+                            onDismissMoveFolder = driveViewModel::dismissMoveFolderSheet,
+                            onConfirmMoveFolder = { folder, targetParentId ->
+                                driveViewModel.moveFolder(folder, targetParentId) { ok, msg ->
+                                    if (ok) haptics.confirm() else haptics.reject()
+                                    toast.show(msg, if (ok) ToastType.Success else ToastType.Error)
+                                }
+                            },
+                            onRequestDeleteFolder = driveViewModel::openDeleteFolderDialog,
+                            onDismissDeleteFolder = driveViewModel::dismissDeleteFolderDialog,
+                            onConfirmDeleteFolder = { folder, deleteRemote ->
+                                driveViewModel.deleteFolder(folder, deleteRemote) { ok, msg ->
+                                    if (ok) haptics.confirm() else haptics.reject()
+                                    toast.show(msg, if (ok) ToastType.Success else ToastType.Error)
+                                    docsViewModel.load(showSpinner = false)
+                                    mediaViewModel.load(showSpinner = false)
+                                }
+                            },
                             onAccountSheetVisible = driveViewModel::setAccountSheetVisible,
                             onOpenProxySheet = { authViewModel.setProxySheetVisible(true) },
                             onDismissProxySheet = { authViewModel.setProxySheetVisible(false) },
                             onSaveProxy = authViewModel::saveProxy,
                             onReconnect = authViewModel::reconnectNow,
-                            onSignOut = {
-                                vaultViewModel.lockVault()
-                                authViewModel.signOut()
-                            },
+                            onSignOut = performSignOut,
                             onOpenSettings = openSettingsScreen,
                             onClearNotice = driveViewModel::clearNotice,
                         )
@@ -431,17 +525,28 @@ private fun TelegramDriveRoot(
                             },
                         )
                     }
-                    composable(DriveTab.Transfers.route) {
-                        TransfersTabScreen(
-                            transfers = transfers,
-                            lastNotice = transferNotice,
-                            onPause = transferCoordinator::pause,
-                            onResume = transferCoordinator::resume,
-                            onRetry = transferCoordinator::retry,
-                            onCancel = transferCoordinator::cancel,
-                            onClearCompleted = transferCoordinator::clearCompleted,
-                            onClearNotice = transferCoordinator::clearNotice,
-                            onPauseAll = transferCoordinator::pauseAllActive,
+                    composable(DriveTab.Docs.route) {
+                        DocsTabScreen(
+                            state = docsState,
+                            onSelectFilter = docsViewModel::selectFilter,
+                            onSearchQueryChanged = docsViewModel::onSearchQueryChanged,
+                            onRefresh = docsViewModel::refresh,
+                            onOpenDoc = { file, kind ->
+                                if (kind == DocKind.Pdf) {
+                                    openTarget(
+                                        MediaViewerTarget(
+                                            fileId = file.id,
+                                            name = file.name,
+                                            mimeType = file.mimeType,
+                                            sizeBytes = file.sizeBytes,
+                                            isEncrypted = false,
+                                        ),
+                                    )
+                                } else {
+                                    selectedDocForSheet = file
+                                }
+                            },
+                            onOpenActions = { file -> selectedDocForSheet = file },
                         )
                     }
                     composable(DriveTab.Vault.route) {
@@ -452,6 +557,38 @@ private fun TelegramDriveRoot(
                             onToggleVisibility = vaultViewModel::togglePassphraseVisibility,
                             onSetupVault = vaultViewModel::setupVault,
                             onUnlockVault = vaultViewModel::unlockVault,
+                            biometricUnlockAvailable = canUseVaultBio,
+                            onBiometricUnlock = if (canUseVaultBio && activity != null) {
+                                {
+                                    val blob = appContainer.securePrefs.loadVaultBiometricBlob()
+                                    if (blob != null) {
+                                        BiometricHelper.unlockVaultWithBiometric(
+                                            activity = activity,
+                                            wrappedBlob = blob,
+                                            onSuccess = { passphrase ->
+                                                vaultViewModel.unlockVaultWithPassphrase(passphrase) { ok ->
+                                                    if (ok) haptics.confirm()
+                                                }
+                                            },
+                                            onInvalidated = {
+                                                settingsViewModel.disableVaultBiometrics(notice = null)
+                                                toast.show(
+                                                    "Biometrics changed — unlock with passphrase to re-enable",
+                                                    ToastType.Error,
+                                                    durationMs = 3600L,
+                                                )
+                                            },
+                                            onError = { err ->
+                                                if (!err.isNullOrBlank()) {
+                                                    toast.show(err, ToastType.Error)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             onLockVault = { vaultViewModel.lockVault() },
                             onUploadUris = vaultViewModel::uploadToVault,
                             onOpenFile = openTarget,
@@ -464,14 +601,21 @@ private fun TelegramDriveRoot(
                     }
                 }
 
+                // Contextual Floating Live Transfer Pill anchored cleanly above the nav bar
+                FloatingTransferPill(
+                    transfers = transfers,
+                    onClick = { showTransfersSheet = true },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
                 FloatingNavBar(
                     selectedTab = selectedTab,
-                    activeTransferCount = activeTransferCount,
                     onTabSelected = { tab ->
-                        if (tab == DriveTab.Media) {
-                            mediaViewModel.load(showSpinner = false)
-                        } else if (tab == DriveTab.Vault) {
-                            vaultViewModel.refreshStatus()
+                        when (tab) {
+                            DriveTab.Media -> mediaViewModel.load(showSpinner = false)
+                            DriveTab.Docs -> docsViewModel.load(showSpinner = false)
+                            DriveTab.Vault -> vaultViewModel.refreshStatus()
+                            DriveTab.Drive -> Unit
                         }
                         navController.navigate(tab.route) {
                             popUpTo(navController.graph.findStartDestination().id) {
@@ -483,6 +627,103 @@ private fun TelegramDriveRoot(
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+
+                // Shared Docs Tab File Action Sheets
+                selectedDocForSheet?.let { docFile ->
+                    FileDetailsSheet(
+                        file = docFile,
+                        folderPath = "Docs",
+                        imageLoader = appContainer.imageLoader,
+                        onDismiss = { selectedDocForSheet = null },
+                        onOpen = {
+                            selectedDocForSheet = null
+                            openTarget(
+                                MediaViewerTarget(
+                                    fileId = docFile.id,
+                                    name = docFile.name,
+                                    mimeType = docFile.mimeType,
+                                    sizeBytes = docFile.sizeBytes,
+                                    isEncrypted = false,
+                                ),
+                            )
+                        },
+                        onDownload = {
+                            selectedDocForSheet = null
+                            driveViewModel.downloadFile(docFile)
+                            toast.show("Downloading ${docFile.name}", ToastType.Info)
+                        },
+                        onShare = {
+                            selectedDocForSheet = null
+                            driveViewModel.downloadFile(docFile)
+                            toast.show("Downloading to share…", ToastType.Info)
+                        },
+                        onMove = {
+                            selectedDocForSheet = null
+                            driveViewModel.openMoveSheet(docFile)
+                        },
+                        onDelete = {
+                            selectedDocForSheet = null
+                            driveViewModel.setFilePendingDelete(docFile)
+                        },
+                    )
+                }
+
+                if (selectedTab != DriveTab.Drive) {
+                    driveState.filePendingMove?.let { file ->
+                        MoveFileBottomSheet(
+                            file = file,
+                            allFolders = driveState.allFolders,
+                            onDismiss = driveViewModel::dismissMoveSheet,
+                            onNewFolder = {
+                                driveViewModel.dismissMoveSheet()
+                                navController.navigate(DriveTab.Drive.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                                driveViewModel.setNewFolderDialogVisible(true)
+                            },
+                            onSelectDestination = { targetFolderId ->
+                                haptics.confirm()
+                                driveViewModel.moveFile(file, targetFolderId) { msg ->
+                                    toast.show(msg, ToastType.Success)
+                                    docsViewModel.load(showSpinner = false)
+                                }
+                            },
+                        )
+                    }
+                    driveState.filePendingDelete?.let { file ->
+                        DeleteFileDialog(
+                            file = file,
+                            onDismiss = { driveViewModel.setFilePendingDelete(null) },
+                            onRemoveLocally = {
+                                driveViewModel.deleteFile(file, false)
+                                docsViewModel.load(showSpinner = false)
+                            },
+                            onDeleteRemotely = {
+                                driveViewModel.deleteFile(file, true)
+                                docsViewModel.load(showSpinner = false)
+                            },
+                        )
+                    }
+                }
+
+                if (showTransfersSheet) {
+                    TransfersBottomSheet(
+                        transfers = transfers,
+                        lastNotice = transferNotice,
+                        onDismiss = { showTransfersSheet = false },
+                        onPause = transferCoordinator::pause,
+                        onResume = transferCoordinator::resume,
+                        onRetry = transferCoordinator::retry,
+                        onCancel = transferCoordinator::cancel,
+                        onPauseAll = transferCoordinator::pauseAllActive,
+                        onClearCompleted = transferCoordinator::clearCompleted,
+                        onClearNotice = transferCoordinator::clearNotice,
+                    )
+                }
 
                 AnimatedVisibility(
                     visible = showSettings,
@@ -499,6 +740,41 @@ private fun TelegramDriveRoot(
                         onDefaultLayoutSelected = settingsViewModel::setDefaultDriveLayout,
                         onToggleHaptics = settingsViewModel::setHapticsEnabled,
                         onToggleAppLock = settingsViewModel::toggleAppLock,
+                        onToggleAppLockBiometric = { enable ->
+                            if (enable && !settingsState.isBiometricAvailable) {
+                                toast.show("No biometrics enrolled on this device", ToastType.Error)
+                            } else {
+                                settingsViewModel.setAppLockBiometricEnabled(enable)
+                            }
+                        },
+                        onToggleVaultBiometric = { enable ->
+                            if (!enable) {
+                                settingsViewModel.disableVaultBiometrics()
+                            } else if (vaultState.status != VaultTabStatus.Unlocked) {
+                                toast.show("Unlock your Vault first to enable biometrics", ToastType.Info)
+                            } else if (activity == null || !settingsState.isBiometricAvailable) {
+                                toast.show("Strong biometrics unavailable", ToastType.Error)
+                            } else {
+                                val pass = vaultViewModel.getActivePassphraseForBiometricEnroll()
+                                if (pass.isNullOrEmpty()) {
+                                    toast.show("Re-unlock Vault with passphrase to enable biometrics", ToastType.Info)
+                                } else {
+                                    BiometricHelper.enrollVaultBiometric(
+                                        activity = activity,
+                                        passphrase = pass,
+                                        onSuccess = { blob ->
+                                            haptics.confirm()
+                                            settingsViewModel.saveVaultBiometricBlob(blob)
+                                        },
+                                        onError = { err ->
+                                            if (!err.isNullOrBlank()) {
+                                                toast.show(err, ToastType.Error)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
                         onChangePin = settingsViewModel::startChangePin,
                         onPinStepSubmit = settingsViewModel::submitPinStep,
                         onPinFlowCancel = settingsViewModel::cancelPinFlow,
@@ -514,11 +790,7 @@ private fun TelegramDriveRoot(
                         onSaveCustomApi = authViewModel::saveCustomCredentials,
                         onClearPreviewCache = settingsViewModel::clearPreviewCache,
                         onSetSignOutDialogVisible = settingsViewModel::setSignOutDialogVisible,
-                        onConfirmSignOut = {
-                            showSettings = false
-                            vaultViewModel.lockVault()
-                            authViewModel.signOut()
-                        },
+                        onConfirmSignOut = performSignOut,
                         onClearNotice = settingsViewModel::clearNotice,
                     )
                 }
@@ -577,7 +849,6 @@ private fun TelegramDriveRoot(
                         )
                     }
                 }
-                AppToastHost(controller = LocalToastController.current)
             }
         }
     }

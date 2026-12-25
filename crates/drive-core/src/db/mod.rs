@@ -12,9 +12,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::DriveError;
 use crate::models::{
-    current_timestamp_secs, ContinueWatchingEntry, FileNode, FileSortField, FolderNode,
-    MediaFilter, PlaybackPosition, SortOrder, StorageSource, TransferDirection, TransferStatus,
-    TransferTask,
+    current_timestamp_secs, ContinueWatchingEntry, FileNode, FileSortField, FolderDeleteSummary,
+    FolderNode, MediaFilter, PlaybackPosition, SortOrder, StorageBreakdown, StorageSource,
+    TransferDirection, TransferStatus, TransferTask,
 };
 
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -245,6 +245,252 @@ impl Database {
         let conn = self.lock_conn()?;
         let changed = conn.execute("DELETE FROM folders WHERE id = ?1", params![id])?;
         Ok(changed > 0)
+    }
+
+    /// Renames a virtual folder after validating name characters and sibling uniqueness.
+    pub fn rename_folder(&self, folder_id: &str, new_name: &str) -> Result<FolderNode, DriveError> {
+        let trimmed = validate_folder_name(new_name)?;
+        let conn = self.lock_conn()?;
+
+        let sql = format!("SELECT {FOLDER_COLUMNS} FROM folders WHERE id = ?1");
+        let existing = conn
+            .query_row(&sql, params![folder_id], row_to_folder)
+            .optional()?
+            .ok_or_else(|| DriveError::NotFound(format!("folder not found: {folder_id}")))?;
+
+        ensure_unique_sibling_name(&conn, existing.parent_id.as_deref(), &trimmed, Some(folder_id))?;
+
+        let now = current_timestamp_secs();
+        conn.execute(
+            "UPDATE folders SET name = ?2, updated_at = ?3 WHERE id = ?1",
+            params![folder_id, trimmed, now],
+        )?;
+
+        conn.query_row(&sql, params![folder_id], row_to_folder)
+            .map_err(DriveError::from)
+    }
+
+    /// Moves a folder under `target_parent_id` (or root when `None`), rejecting cycles and
+    /// duplicate sibling names in the destination parent.
+    pub fn move_folder(
+        &self,
+        folder_id: &str,
+        target_parent_id: Option<&str>,
+    ) -> Result<FolderNode, DriveError> {
+        let cleaned_target = target_parent_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let conn = self.lock_conn()?;
+
+        let sql = format!("SELECT {FOLDER_COLUMNS} FROM folders WHERE id = ?1");
+        let existing = conn
+            .query_row(&sql, params![folder_id], row_to_folder)
+            .optional()?
+            .ok_or_else(|| DriveError::NotFound(format!("folder not found: {folder_id}")))?;
+
+        if let Some(tid) = cleaned_target {
+            if tid == folder_id {
+                return Err(DriveError::InvalidInput(
+                    "cannot move a folder into itself".into(),
+                ));
+            }
+            ensure_no_folder_cycle(&conn, folder_id, tid)?;
+        }
+
+        if existing.parent_id.as_deref() != cleaned_target {
+            ensure_unique_sibling_name(&conn, cleaned_target, &existing.name, Some(folder_id))?;
+            let now = current_timestamp_secs();
+            conn.execute(
+                "UPDATE folders SET parent_id = ?2, updated_at = ?3 WHERE id = ?1",
+                params![folder_id, cleaned_target, now],
+            )?;
+        }
+
+        conn.query_row(&sql, params![folder_id], row_to_folder)
+            .map_err(DriveError::from)
+    }
+
+    /// Returns all folder IDs in the subtree rooted at `folder_id` (inclusive) and all files
+    /// contained anywhere within that subtree.
+    pub fn collect_folder_subtree(
+        &self,
+        folder_id: &str,
+    ) -> Result<(Vec<String>, Vec<FileNode>), DriveError> {
+        let conn = self.lock_conn()?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM folders WHERE id = ?1",
+                params![folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(DriveError::NotFound(format!("folder not found: {folder_id}")));
+        }
+
+        let mut folder_stmt = conn.prepare(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             SELECT id FROM subtree",
+        )?;
+        let folder_ids: Vec<String> =
+            collect_rows(folder_stmt.query_map(params![folder_id], |r| r.get(0))?)?;
+
+        let files_sql = format!(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             SELECT {FILE_COLUMNS} FROM files
+             WHERE folder_id IN (SELECT id FROM subtree)"
+        );
+        let mut files_stmt = conn.prepare(&files_sql)?;
+        let files = collect_rows(files_stmt.query_map(params![folder_id], row_to_file)?)?;
+
+        Ok((folder_ids, files))
+    }
+
+    /// Computes exact folder and file counts inside the subtree rooted at `folder_id` (inclusive).
+    pub fn folder_stats(&self, folder_id: &str) -> Result<FolderDeleteSummary, DriveError> {
+        let conn = self.lock_conn()?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM folders WHERE id = ?1",
+                params![folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(DriveError::NotFound(format!("folder not found: {folder_id}")));
+        }
+
+        let folder_count: i64 = conn.query_row(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             SELECT COUNT(*) FROM subtree",
+            params![folder_id],
+            |r| r.get(0),
+        )?;
+        let file_count: i64 = conn.query_row(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             SELECT COUNT(*) FROM files WHERE folder_id IN (SELECT id FROM subtree)",
+            params![folder_id],
+            |r| r.get(0),
+        )?;
+
+        Ok(FolderDeleteSummary {
+            deleted_folders: u32::try_from(folder_count).unwrap_or(u32::MAX),
+            deleted_files: u32::try_from(file_count).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Recursively deletes all files (and FTS5 entries via triggers) and all folders inside
+    /// `folder_id` within a single atomic SQLite transaction.
+    pub fn delete_folder_recursive(
+        &self,
+        folder_id: &str,
+    ) -> Result<FolderDeleteSummary, DriveError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM folders WHERE id = ?1",
+                params![folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(DriveError::NotFound(format!("folder not found: {folder_id}")));
+        }
+
+        let folder_count: i64 = tx.query_row(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             SELECT COUNT(*) FROM subtree",
+            params![folder_id],
+            |r| r.get(0),
+        )?;
+
+        // Delete contained files first so ON DELETE SET NULL never orphans them at root.
+        let deleted_files = tx.execute(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM folders WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM folders f INNER JOIN subtree s ON f.parent_id = s.id
+             )
+             DELETE FROM files WHERE folder_id IN (SELECT id FROM subtree)",
+            params![folder_id],
+        )?;
+
+        // Foreign key ON DELETE CASCADE cleans up all descendant folders cleanly.
+        tx.execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
+        tx.commit()?;
+
+        Ok(FolderDeleteSummary {
+            deleted_folders: u32::try_from(folder_count).unwrap_or(u32::MAX),
+            deleted_files: u32::try_from(deleted_files).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Computes exact cloud storage usage grouped by category in a single SQLite query.
+    pub fn storage_breakdown(&self) -> Result<StorageBreakdown, DriveError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT name, mime_type, size_bytes, is_encrypted FROM files")?;
+        let mut breakdown = StorageBreakdown::default();
+
+        let rows = stmt.query_map([], |row| {
+            let name: String = row.get(0)?;
+            let mime: String = row.get(1)?;
+            let size_raw: i64 = row.get(2)?;
+            let is_encrypted: i64 = row.get(3)?;
+            Ok((name, mime, i64_to_u64(2, size_raw)?, is_encrypted != 0))
+        })?;
+
+        for row in rows {
+            let (name, mime, size, is_encrypted) = row?;
+            breakdown.total_files = breakdown.total_files.saturating_add(1);
+            breakdown.total_bytes = breakdown.total_bytes.saturating_add(size);
+
+            if is_encrypted {
+                breakdown.vault_bytes = breakdown.vault_bytes.saturating_add(size);
+                continue;
+            }
+
+            match classify_storage_bucket(&name, &mime) {
+                StorageBucket::Photos => {
+                    breakdown.photos_bytes = breakdown.photos_bytes.saturating_add(size);
+                }
+                StorageBucket::Videos => {
+                    breakdown.videos_bytes = breakdown.videos_bytes.saturating_add(size);
+                }
+                StorageBucket::Audio => {
+                    breakdown.audio_bytes = breakdown.audio_bytes.saturating_add(size);
+                }
+                StorageBucket::Docs => {
+                    breakdown.docs_bytes = breakdown.docs_bytes.saturating_add(size);
+                }
+                StorageBucket::Other => {
+                    breakdown.other_bytes = breakdown.other_bytes.saturating_add(size);
+                }
+            }
+        }
+
+        Ok(breakdown)
     }
 
     /// Resolves breadcrumb path from root down to `folder_id` inclusive.
@@ -490,6 +736,30 @@ impl Database {
         let sql = format!(
             "SELECT {FILE_COLUMNS} FROM files
              WHERE is_encrypted = 1
+             ORDER BY updated_at DESC, id ASC
+             LIMIT ?1 OFFSET ?2"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit_i64, offset_i64], row_to_file)?;
+        collect_rows(rows)
+    }
+
+    /// Lists all non-encrypted Drive files across root and all nested folders, newest first.
+    pub fn list_all_drive_files(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<FileNode>, DriveError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = usize_to_i64(limit, "limit")?;
+        let offset_i64 = usize_to_i64(offset, "offset")?;
+
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {FILE_COLUMNS} FROM files
+             WHERE is_encrypted = 0
              ORDER BY updated_at DESC, id ASC
              LIMIT ?1 OFFSET ?2"
         );
@@ -959,6 +1229,160 @@ fn build_fts5_prefix_query(raw: &str) -> Option<String> {
     } else {
         Some(terms.join(" AND "))
     }
+}
+
+/// Validates and trims a virtual folder name, rejecting empty names, path separators, and `..`.
+pub fn validate_folder_name(raw: &str) -> Result<String, DriveError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(DriveError::InvalidInput(
+            "folder name must not be empty".into(),
+        ));
+    }
+    if trimmed == "." || trimmed.contains("..") {
+        return Err(DriveError::InvalidInput(
+            "folder name cannot contain '..' or be '.'".into(),
+        ));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(DriveError::InvalidInput(
+            "folder name cannot contain path separators".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn ensure_unique_sibling_name(
+    conn: &Connection,
+    parent_id: Option<&str>,
+    name: &str,
+    exclude_folder_id: Option<&str>,
+) -> Result<(), DriveError> {
+    let conflict: Option<String> = match (parent_id, exclude_folder_id) {
+        (None, Some(ex)) => conn
+            .query_row(
+                "SELECT id FROM folders WHERE parent_id IS NULL AND LOWER(name) = LOWER(?1) AND id != ?2 LIMIT 1",
+                params![name, ex],
+                |r| r.get(0),
+            )
+            .optional()?,
+        (None, None) => conn
+            .query_row(
+                "SELECT id FROM folders WHERE parent_id IS NULL AND LOWER(name) = LOWER(?1) LIMIT 1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?,
+        (Some(pid), Some(ex)) => conn
+            .query_row(
+                "SELECT id FROM folders WHERE parent_id = ?1 AND LOWER(name) = LOWER(?2) AND id != ?3 LIMIT 1",
+                params![pid, name, ex],
+                |r| r.get(0),
+            )
+            .optional()?,
+        (Some(pid), None) => conn
+            .query_row(
+                "SELECT id FROM folders WHERE parent_id = ?1 AND LOWER(name) = LOWER(?2) LIMIT 1",
+                params![pid, name],
+                |r| r.get(0),
+            )
+            .optional()?,
+    };
+    if conflict.is_some() {
+        return Err(DriveError::InvalidInput(format!(
+            "a folder named \"{name}\" already exists here"
+        )));
+    }
+    Ok(())
+}
+
+enum StorageBucket {
+    Photos,
+    Videos,
+    Audio,
+    Docs,
+    Other,
+}
+
+fn classify_storage_bucket(name: &str, mime_type: &str) -> StorageBucket {
+    let mime = mime_type.trim().to_ascii_lowercase();
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if mime.starts_with("image/")
+        || matches!(
+            ext.as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "heif" | "avif" | "bmp"
+        )
+    {
+        return StorageBucket::Photos;
+    }
+    if mime.starts_with("video/")
+        || matches!(
+            ext.as_str(),
+            "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" | "3gp"
+        )
+    {
+        return StorageBucket::Videos;
+    }
+    if mime.starts_with("audio/")
+        || matches!(
+            ext.as_str(),
+            "mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav" | "aac"
+        )
+    {
+        return StorageBucket::Audio;
+    }
+    if mime == "application/pdf"
+        || mime.starts_with("text/")
+        || mime.contains("pdf")
+        || mime.contains("word")
+        || mime.contains("excel")
+        || mime.contains("powerpoint")
+        || mime.contains("officedocument")
+        || mime.contains("opendocument")
+        || mime.contains("epub")
+        || matches!(
+            ext.as_str(),
+            "pdf"
+                | "doc"
+                | "docx"
+                | "xls"
+                | "xlsx"
+                | "ppt"
+                | "pptx"
+                | "txt"
+                | "md"
+                | "rtf"
+                | "csv"
+                | "json"
+                | "xml"
+                | "html"
+                | "htm"
+                | "log"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "kt"
+                | "java"
+                | "rs"
+                | "py"
+                | "js"
+                | "ts"
+                | "c"
+                | "cpp"
+                | "h"
+                | "odt"
+                | "ods"
+                | "odp"
+                | "epub"
+        )
+    {
+        return StorageBucket::Docs;
+    }
+    StorageBucket::Other
 }
 
 fn ensure_no_folder_cycle(

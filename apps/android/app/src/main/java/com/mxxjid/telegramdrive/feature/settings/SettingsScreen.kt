@@ -1,5 +1,7 @@
 package com.mxxjid.telegramdrive.feature.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -8,7 +10,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -43,13 +43,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -64,9 +62,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mxxjid.telegramdrive.BuildConfig
+import com.mxxjid.telegramdrive.R
 import com.mxxjid.telegramdrive.core.preferences.AppPreferencesState
 import com.mxxjid.telegramdrive.core.preferences.DefaultDriveLayout
 import com.mxxjid.telegramdrive.core.preferences.LockTimeout
@@ -77,10 +79,17 @@ import com.mxxjid.telegramdrive.feature.auth.ProxyUiState
 import com.mxxjid.telegramdrive.feature.auth.Socks5ProxySheet
 import com.mxxjid.telegramdrive.feature.vault.VaultTabStatus
 import com.mxxjid.telegramdrive.ui.components.DriveMotion
+import com.mxxjid.telegramdrive.ui.components.LocalAppHaptics
 import com.mxxjid.telegramdrive.ui.components.pressScale
 import com.mxxjid.telegramdrive.ui.theme.DriveTheme
 import com.mxxjid.telegramdrive.ui.theme.TabularNumStyle
 import com.mxxjid.telegramdrive.ui.util.Formatters
+
+private data class StorageSegment(
+    val label: String,
+    val bytes: Long,
+    val color: Color,
+)
 
 @Composable
 fun SettingsScreen(
@@ -93,6 +102,8 @@ fun SettingsScreen(
     onDefaultLayoutSelected: (DefaultDriveLayout) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
+    onToggleAppLockBiometric: (Boolean) -> Unit,
+    onToggleVaultBiometric: (Boolean) -> Unit,
     onChangePin: () -> Unit,
     onPinStepSubmit: (String) -> Unit,
     onPinFlowCancel: () -> Unit,
@@ -112,6 +123,8 @@ fun SettingsScreen(
     onClearNotice: () -> Unit,
 ) {
     val colors = DriveTheme.colors
+    val haptics = LocalAppHaptics.current
+    val context = LocalContext.current
     var appTimeoutMenu by remember { mutableStateOf(false) }
     var vaultTimeoutMenu by remember { mutableStateOf(false) }
 
@@ -150,7 +163,7 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Slim Header
+        // Slim borderless top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -162,8 +175,7 @@ fun SettingsScreen(
                     .size(40.dp)
                     .pressScale(pressedScale = 0.90f, hapticOnPress = true)
                     .clip(CircleShape)
-                    .background(colors.card)
-                    .border(1.dp, colors.border, CircleShape)
+                    .background(colors.surface)
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
@@ -186,408 +198,430 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 32.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 36.dp),
         ) {
-            val toastController = com.mxxjid.telegramdrive.ui.components.LocalToastController.current
-            androidx.compose.runtime.LaunchedEffect(settings.notice) {
-                val msg = settings.notice
-                if (!msg.isNullOrBlank()) {
-                    toastController.show(msg)
-                    onClearNotice()
+            AnimatedVisibility(
+                visible = !settings.notice.isNullOrBlank(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                settings.notice?.let { msg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .pressScale(pressedScale = 0.98f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.14f))
+                            .clickable(onClick = onClearNotice)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
 
-            // 1. ACCOUNT
-            GroupHeader("ACCOUNT")
-            InsetGroupCard {
-                val account = authState.account
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(contentAlignment = Alignment.BottomEnd) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.16f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = (account?.firstName?.firstOrNull() ?: 'T').uppercase(),
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = colors.accent,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(13.dp)
-                                .clip(CircleShape)
-                                .background(if (authState.isConnected) colors.success else colors.warning)
-                                .border(2.dp, colors.card, CircleShape),
+            // Borderless Hero Account Header (no Sign Out button crammed up top)
+            val account = authState.account
+            val statusColor = if (authState.isConnected) colors.success else colors.warning
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.13f else 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = (account?.firstName?.firstOrNull() ?: 'T').uppercase(),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = colors.accent,
                         )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                            .border(2.5.dp, colors.background, CircleShape),
+                    )
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = account?.firstName ?: "Offline Session",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                    )
+                    val detail = buildList {
+                        account?.username?.takeIf { it.isNotBlank() }?.let { add("@$it") }
+                        account?.phone?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }.joinToString(" · ")
+                    if (detail.isNotBlank()) {
                         Text(
-                            text = account?.firstName ?: "Offline Session",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
+                            color = colors.textSecondary,
                         )
-                        val detail = buildList {
-                            account?.username?.takeIf { it.isNotBlank() }?.let { add("@$it") }
-                            account?.phone?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        }.joinToString(" · ")
-                        if (detail.isNotBlank()) {
-                            Text(
-                                text = detail,
-                                style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
-                                color = colors.textSecondary,
-                            )
-                        }
                     }
                     Row(
                         modifier = Modifier
-                            .pressScale(pressedScale = 0.92f, hapticOnPress = true)
+                            .padding(top = 2.dp)
                             .clip(CircleShape)
-                            .background(colors.error.copy(alpha = if (colors.isLight) 0.09f else 0.12f))
-                            .border(1.dp, colors.error.copy(alpha = 0.30f), CircleShape)
-                            .clickable { onSetSignOutDialogVisible(true) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .background(statusColor.copy(alpha = if (colors.isLight) 0.12f else 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(statusColor),
+                        )
+                        Text(
+                            text = if (authState.isConnected) "Connected" else "Offline",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = statusColor,
+                        )
+                    }
+                }
+            }
+
+            SeamlessDivider()
+
+            // 1. STORAGE (Zero-network cloud storage breakdown + local preview cache)
+            SectionTitle("STORAGE")
+            CloudStorageBreakdownBlock(cloud = settings.cloudStorage)
+            Spacer(modifier = Modifier.height(10.dp))
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Local Preview Cache",
+                subtitle = "Thumbnails cached on device",
+                value = Formatters.formatBytes(settings.storage.previewCacheBytes),
+                tabular = true,
+                trailingContent = {
+                    Row(
+                        modifier = Modifier
+                            .pressScale(pressedScale = 0.93f, hapticOnPress = true)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (colors.isLight) 0.11f else 0.15f))
+                            .clickable(onClick = onClearPreviewCache)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            Icons.Rounded.CleaningServices,
                             contentDescription = null,
-                            tint = colors.error,
+                            tint = colors.accent,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "Sign Out",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.error,
+                            text = "Clear Cache",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.accent,
                         )
                     }
-                }
-            }
+                },
+            )
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Temp Staging Cache",
+                value = Formatters.formatBytes(settings.storage.tempStagingBytes),
+                tabular = true,
+            )
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Local SQLite Index",
+                value = Formatters.formatBytes(settings.storage.databaseBytes),
+                tabular = true,
+            )
 
             // 2. APPEARANCE
-            GroupHeader("APPEARANCE")
-            InsetGroupCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+            SectionTitle("APPEARANCE")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Theme",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textSecondary,
+                    )
+                    AnimatedSegmentedControl(
+                        options = ThemeMode.entries.map { it to it.label },
+                        selected = prefs.themeMode,
+                        onSelect = onThemeModeSelected,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Default Drive View",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textSecondary,
+                    )
+                    AnimatedSegmentedControl(
+                        options = DefaultDriveLayout.entries.map { it to it.label },
+                        selected = prefs.defaultDriveLayout,
+                        onSelect = onDefaultLayoutSelected,
+                    )
+                }
+            }
+            SeamlessDivider()
+            SeamlessSwitchRow(
+                title = "Haptic Feedback",
+                subtitle = "Subtle tactile pulses on taps & switches",
+                checked = prefs.hapticsEnabled,
+                onCheckedChange = { enabled ->
+                    onToggleHaptics(enabled)
+                    if (enabled) haptics.tick()
+                },
+            )
+
+            // 3. SECURITY
+            SectionTitle("SECURITY")
+            SeamlessSwitchRow(
+                title = "App Lock PIN",
+                subtitle = "PBKDF2-SHA256 hashed in Android Keystore",
+                checked = prefs.appLockEnabled && settings.hasStoredPin,
+                onCheckedChange = onToggleAppLock,
+            )
+            if (settings.hasStoredPin && prefs.appLockEnabled) {
+                SeamlessDivider()
+                SeamlessSwitchRow(
+                    title = "App Lock Biometrics",
+                    subtitle = if (settings.isBiometricAvailable) {
+                        "Unlock with fingerprint or face"
+                    } else {
+                        "No strong biometrics enrolled on this device"
+                    },
+                    checked = prefs.appLockBiometricEnabled && settings.isBiometricAvailable,
+                    enabled = settings.isBiometricAvailable,
+                    onCheckedChange = onToggleAppLockBiometric,
+                )
+            }
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = if (settings.hasStoredPin) "Change App Lock PIN" else "Set App Lock PIN",
+                value = if (settings.hasStoredPin) "Configured" else "Off",
+                showChevron = true,
+                onClick = onChangePin,
+            )
+            SeamlessDivider()
+            Box {
+                SeamlessRowItem(
+                    title = "App Lock Timeout",
+                    value = prefs.appLockTimeout.label,
+                    showChevron = true,
+                    onClick = { appTimeoutMenu = true },
+                )
+                DropdownMenu(
+                    expanded = appTimeoutMenu,
+                    onDismissRequest = { appTimeoutMenu = false },
+                    containerColor = colors.surfaceElevated,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Theme",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = colors.textSecondary,
-                        )
-                        AnimatedSegmentedControl(
-                            options = ThemeMode.entries.map { it to it.label },
-                            selected = prefs.themeMode,
-                            onSelect = onThemeModeSelected,
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Default Drive View",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = colors.textSecondary,
-                        )
-                        AnimatedSegmentedControl(
-                            options = DefaultDriveLayout.entries.map { it to it.label },
-                            selected = prefs.defaultDriveLayout,
-                            onSelect = onDefaultLayoutSelected,
-                        )
-                    }
-                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f), thickness = 0.5.dp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Haptic Feedback",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                text = "Subtle tactile pulses on taps & switches",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textMuted,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
-                        Switch(
-                            checked = prefs.hapticsEnabled,
-                            onCheckedChange = { enabled ->
-                                onToggleHaptics(enabled)
-                                if (enabled) {
-                                    // Trigger after preference flip completes via local tick when re-enabling.
-                                    haptics.tick()
-                                }
+                    LockTimeout.entries.forEach { t ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    t.label,
+                                    fontWeight = if (t == prefs.appLockTimeout) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (t == prefs.appLockTimeout) colors.accent else colors.textPrimary,
+                                )
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.onAccent,
-                                checkedTrackColor = colors.accent,
-                            ),
+                            onClick = {
+                                appTimeoutMenu = false
+                                onAppLockTimeoutSelected(t)
+                            },
                         )
                     }
                 }
             }
-
-            // 3. SECURITY
-            GroupHeader("SECURITY")
-            InsetGroupCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("App Lock PIN", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = colors.textPrimary)
-                        Text(
-                            text = "PBKDF2-SHA256 hashed in Android Keystore",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = prefs.appLockEnabled && settings.hasStoredPin,
-                        onCheckedChange = onToggleAppLock,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent,
-                            uncheckedThumbColor = colors.textSecondary,
-                            uncheckedTrackColor = colors.surface,
-                            uncheckedBorderColor = colors.border,
-                        ),
-                    )
-                }
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = if (settings.hasStoredPin) "Change App Lock PIN" else "Set App Lock PIN",
-                    value = if (settings.hasStoredPin) "Configured" else "Off",
-                    showChevron = true,
-                    onClick = onChangePin,
-                )
-                HairlineInsetDivider()
-                Box {
-                    InsetRowItem(
-                        title = "App Lock Timeout",
-                        value = prefs.appLockTimeout.label,
-                        showChevron = true,
-                        onClick = { appTimeoutMenu = true },
-                    )
-                    DropdownMenu(
-                        expanded = appTimeoutMenu,
-                        onDismissRequest = { appTimeoutMenu = false },
-                        containerColor = colors.surfaceElevated,
-                    ) {
-                        LockTimeout.entries.forEach { t ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        t.label,
-                                        fontWeight = if (t == prefs.appLockTimeout) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (t == prefs.appLockTimeout) colors.accent else colors.textPrimary,
-                                    )
-                                },
-                                onClick = {
-                                    appTimeoutMenu = false
-                                    onAppLockTimeoutSelected(t)
-                                },
-                            )
-                        }
-                    }
-                }
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = "Encrypted Vault",
-                    value = when (vaultStatus) {
-                        VaultTabStatus.Uninitialized -> "Not set up"
-                        VaultTabStatus.Locked -> "Locked"
-                        VaultTabStatus.Unlocked -> "Unlocked · Lock"
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Encrypted Vault",
+                value = when (vaultStatus) {
+                    VaultTabStatus.Uninitialized -> "Not set up"
+                    VaultTabStatus.Locked -> "Locked"
+                    VaultTabStatus.Unlocked -> "Unlocked · Lock"
+                },
+                valueColor = if (vaultStatus == VaultTabStatus.Unlocked) colors.success else colors.textSecondary,
+                showChevron = vaultStatus == VaultTabStatus.Unlocked,
+                onClick = if (vaultStatus == VaultTabStatus.Unlocked) onLockVaultNow else null,
+            )
+            if (vaultStatus != VaultTabStatus.Uninitialized) {
+                SeamlessDivider()
+                SeamlessSwitchRow(
+                    title = "Vault Biometrics",
+                    subtitle = when {
+                        !settings.isBiometricAvailable -> "No strong biometrics enrolled on this device"
+                        vaultStatus != VaultTabStatus.Unlocked && !prefs.vaultBiometricEnabled ->
+                            "Unlock Vault first to enable biometrics"
+                        else -> "Hardware Keystore AES-GCM wrapped key"
                     },
-                    valueColor = if (vaultStatus == VaultTabStatus.Unlocked) colors.success else colors.textSecondary,
-                    showChevron = vaultStatus == VaultTabStatus.Unlocked,
-                    onClick = if (vaultStatus == VaultTabStatus.Unlocked) onLockVaultNow else null,
+                    checked = prefs.vaultBiometricEnabled && settings.hasVaultBiometricBlob && settings.isBiometricAvailable,
+                    enabled = settings.isBiometricAvailable,
+                    onCheckedChange = onToggleVaultBiometric,
                 )
-                HairlineInsetDivider()
-                Box {
-                    InsetRowItem(
-                        title = "Vault Auto-Lock",
-                        value = prefs.vaultAutoLockTimeout.label,
-                        showChevron = true,
-                        onClick = { vaultTimeoutMenu = true },
-                    )
-                    DropdownMenu(
-                        expanded = vaultTimeoutMenu,
-                        onDismissRequest = { vaultTimeoutMenu = false },
-                        containerColor = colors.surfaceElevated,
-                    ) {
-                        LockTimeout.entries.forEach { t ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        t.label,
-                                        fontWeight = if (t == prefs.vaultAutoLockTimeout) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (t == prefs.vaultAutoLockTimeout) colors.accent else colors.textPrimary,
-                                    )
-                                },
-                                onClick = {
-                                    vaultTimeoutMenu = false
-                                    onVaultTimeoutSelected(t)
-                                },
-                            )
-                        }
+            }
+            SeamlessDivider()
+            Box {
+                SeamlessRowItem(
+                    title = "Vault Auto-Lock",
+                    value = prefs.vaultAutoLockTimeout.label,
+                    showChevron = true,
+                    onClick = { vaultTimeoutMenu = true },
+                )
+                DropdownMenu(
+                    expanded = vaultTimeoutMenu,
+                    onDismissRequest = { vaultTimeoutMenu = false },
+                    containerColor = colors.surfaceElevated,
+                ) {
+                    LockTimeout.entries.forEach { t ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    t.label,
+                                    fontWeight = if (t == prefs.vaultAutoLockTimeout) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (t == prefs.vaultAutoLockTimeout) colors.accent else colors.textPrimary,
+                                )
+                            },
+                            onClick = {
+                                vaultTimeoutMenu = false
+                                onVaultTimeoutSelected(t)
+                            },
+                        )
                     }
                 }
             }
 
             // 4. NETWORK
-            GroupHeader("NETWORK")
-            InsetGroupCard {
-                InsetRowItem(
-                    title = "SOCKS5 Proxy",
-                    value = if (authState.proxy.isActive) {
-                        "${authState.proxy.host}:${authState.proxy.portText}"
-                    } else {
-                        "Disabled"
-                    },
-                    valueColor = if (authState.proxy.isActive) colors.success else colors.textSecondary,
-                    showChevron = true,
-                    onClick = onOpenProxySheet,
-                )
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = "MTProto Connection",
-                    value = if (authState.isConnected) "Connected" else "Offline · Reconnect",
-                    valueColor = if (authState.isConnected) colors.success else colors.warning,
-                    trailingIcon = Icons.Rounded.Refresh,
-                    onClick = onReconnect,
-                )
-            }
+            SectionTitle("NETWORK")
+            SeamlessRowItem(
+                title = "SOCKS5 Proxy",
+                value = if (authState.proxy.isActive) {
+                    "${authState.proxy.host}:${authState.proxy.portText}"
+                } else {
+                    "Disabled"
+                },
+                valueColor = if (authState.proxy.isActive) colors.success else colors.textSecondary,
+                showChevron = true,
+                onClick = onOpenProxySheet,
+            )
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "MTProto Connection",
+                value = if (authState.isConnected) "Connected" else "Offline · Reconnect",
+                valueColor = if (authState.isConnected) colors.success else colors.warning,
+                trailingIcon = Icons.Rounded.Refresh,
+                onClick = onReconnect,
+            )
 
-            // 5. STORAGE
-            GroupHeader("STORAGE")
-            InsetGroupCard {
-                InsetRowItem(
-                    title = "Preview Thumbnail Cache",
-                    value = Formatters.formatBytes(settings.storage.previewCacheBytes),
-                    tabular = true,
-                )
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = "Temp Staging Cache",
-                    value = Formatters.formatBytes(settings.storage.tempStagingBytes),
-                    tabular = true,
-                )
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = "Local SQLite Index",
-                    value = Formatters.formatBytes(settings.storage.databaseBytes),
-                    tabular = true,
-                )
-                HairlineInsetDivider()
-                Box(modifier = Modifier.padding(14.dp)) {
-                    OutlinedButton(
-                        onClick = onClearPreviewCache,
-                        border = BorderStroke(1.dp, colors.border),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accent),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .pressScale(pressedScale = 0.97f, hapticOnPress = true),
-                    ) {
-                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Clear Preview Cache", fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
+            // 5. ABOUT
+            SectionTitle("ABOUT")
+            SeamlessRowItem(
+                title = "App Version",
+                value = "v${BuildConfig.VERSION_NAME}",
+                tabular = true,
+            )
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Rust Core Engine",
+                value = "v${settings.rustCoreVersion}",
+                tabular = true,
+            )
+            SeamlessDivider()
+            SeamlessRowItem(
+                title = "Telegram API Credentials",
+                value = if (settings.hasBuiltInCredentials) "Built-in" else "Custom / Unset",
+                trailingIcon = Icons.Rounded.Key,
+                onClick = onOpenCustomApi,
+            )
 
-            // 6. ABOUT
-            GroupHeader("ABOUT")
-            InsetGroupCard {
-                InsetRowItem(
-                    title = "App Version",
-                    value = "v${com.mxxjid.telegramdrive.BuildConfig.VERSION_NAME}",
-                    tabular = true,
-                )
-                HairlineInsetDivider()
-                InsetRowItem(title = "Rust Core Engine", value = "v${settings.rustCoreVersion}", tabular = true)
-                HairlineInsetDivider()
-                InsetRowItem(
-                    title = "Telegram API Credentials",
-                    value = if (settings.hasBuiltInCredentials) "Built-in" else "Custom / Unset",
-                    trailingIcon = Icons.Rounded.Key,
-                    onClick = onOpenCustomApi,
-                )
-            }
+            Spacer(modifier = Modifier.height(28.dp))
 
-            // 7. GITHUB FOOTER
-            Spacer(modifier = Modifier.height(22.dp))
-            val context = androidx.compose.ui.platform.LocalContext.current
-            val footerHaptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
-            Column(
+            // Dedicated Bottom Sign Out Pill Button
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .height(52.dp)
+                    .pressScale(pressedScale = 0.97f)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444).copy(alpha = if (colors.isLight) 0.10f else 0.14f))
+                    .clickable {
+                        haptics.tap()
+                        onSetSignOutDialogVisible(true)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                Row(
-                    modifier = Modifier
-                        .pressScale(pressedScale = 0.96f)
-                        .clip(CircleShape)
-                        .background(colors.card)
-                        .border(1.dp, colors.border, CircleShape)
-                        .clickable {
-                            footerHaptics.tap()
-                            runCatching {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://github.com/Mxxjid"),
-                                    ),
-                                )
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painter = androidx.compose.ui.res.painterResource(com.mxxjid.telegramdrive.R.drawable.ic_github),
-                        contentDescription = "GitHub",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "github.com/Mxxjid",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = colors.textPrimary,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Open Source on GitHub · TelegramDrive v${com.mxxjid.telegramdrive.BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Sign Out",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.error,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // GitHub Octocat Footer
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .pressScale(pressedScale = 0.95f)
+                    .clip(CircleShape)
+                    .clickable {
+                        haptics.tick()
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Mxxjid")),
+                            )
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_github),
+                    contentDescription = "GitHub",
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "github.com/Mxxjid",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textMuted,
                 )
             }
@@ -621,7 +655,7 @@ fun SettingsScreen(
             title = { Text("Sign Out?", color = colors.textPrimary) },
             text = {
                 Text(
-                    "This logs out remotely from Telegram, locks your Vault, and wipes the local session file.",
+                    "This logs out remotely from Telegram, locks your Vault, clears biometric Vault keys, and wipes the local session file.",
                     color = colors.textSecondary,
                 )
             },
@@ -645,88 +679,269 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun GroupHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-        ),
-        color = DriveTheme.colors.textMuted,
-        modifier = Modifier.padding(start = 8.dp, top = 18.dp, bottom = 7.dp),
-    )
-}
-
-@Composable
-private fun InsetGroupCard(content: @Composable ColumnScope.() -> Unit) {
+private fun CloudStorageBreakdownBlock(cloud: CloudStorageSnapshot) {
     val colors = DriveTheme.colors
+    val photosColor = if (colors.isLight) Color(0xFF0284C7) else Color(0xFF38BDF8)
+    val videosColor = if (colors.isLight) Color(0xFF6366F1) else Color(0xFF818CF8)
+    val docsColor = if (colors.isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+    val audioColor = if (colors.isLight) Color(0xFFE11D48) else Color(0xFFFB7185)
+    val vaultColor = if (colors.isLight) Color(0xFF059669) else Color(0xFF10B981)
+    val otherColor = if (colors.isLight) Color(0xFF64748B) else Color(0xFF94A3B8)
+
+    val segments = remember(cloud, colors.isLight) {
+        listOf(
+            StorageSegment("Photos", cloud.photosBytes, photosColor),
+            StorageSegment("Videos", cloud.videosBytes, videosColor),
+            StorageSegment("Docs", cloud.docsBytes, docsColor),
+            StorageSegment("Audio", cloud.audioBytes, audioColor),
+            StorageSegment("Vault", cloud.vaultBytes, vaultColor),
+            StorageSegment("Other", cloud.otherBytes, otherColor),
+        ).filter { it.bytes > 0L }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(20.dp)),
-        content = content,
+            .padding(top = 4.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = Formatters.formatBytes(cloud.totalBytes),
+                style = MaterialTheme.typography.headlineMedium.merge(TabularNumStyle).copy(
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "across ${cloud.totalFiles} file${if (cloud.totalFiles == 1L) "" else "s"} in Telegram Cloud",
+                style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle),
+                color = colors.textMuted,
+            )
+        }
+
+        // Smooth rounded multi-color segmented progress bar (10dp height, 6dp radius, 2dp gaps)
+        if (segments.isEmpty() || cloud.totalBytes <= 0L) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.surface),
+            )
+        } else {
+            val total = segments.sumOf { it.bytes }.coerceAtLeast(1L).toFloat()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                segments.forEach { seg ->
+                    val weight = (seg.bytes.toFloat() / total).coerceAtLeast(0.03f)
+                    Box(
+                        modifier = Modifier
+                            .weight(weight)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(seg.color),
+                    )
+                }
+            }
+        }
+
+        // Compact 2-column legend for non-zero categories
+        if (segments.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                segments.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        pair.forEach { seg ->
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(seg.color),
+                                    )
+                                    Text(
+                                        text = seg.label,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                Text(
+                                    text = Formatters.formatBytes(seg.bytes),
+                                    style = MaterialTheme.typography.bodySmall.merge(TabularNumStyle).copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.9.sp,
+        ),
+        color = DriveTheme.colors.textMuted,
+        modifier = Modifier.padding(top = 24.dp, bottom = 6.dp),
     )
 }
 
 @Composable
-private fun HairlineInsetDivider() {
+private fun SeamlessDivider() {
     HorizontalDivider(
-        color = DriveTheme.colors.border.copy(alpha = 0.7f),
+        color = DriveTheme.colors.border.copy(alpha = 0.55f),
         thickness = 0.5.dp,
-        modifier = Modifier.padding(horizontal = 16.dp),
     )
 }
 
 @Composable
-private fun InsetRowItem(
+private fun SeamlessSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = DriveTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) colors.textPrimary else colors.textMuted,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onAccent,
+                checkedTrackColor = colors.accent,
+                uncheckedThumbColor = colors.textSecondary,
+                uncheckedTrackColor = colors.surface,
+                uncheckedBorderColor = colors.border,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SeamlessRowItem(
     title: String,
     value: String,
+    subtitle: String? = null,
     valueColor: Color? = null,
     tabular: Boolean = false,
     showChevron: Boolean = false,
     trailingIcon: ImageVector? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val colors = DriveTheme.colors
     val rowMod = if (onClick != null) {
         Modifier
             .fillMaxWidth()
-            .pressScale(pressedScale = 0.98f)
+            .pressScale(pressedScale = 0.985f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(vertical = 14.dp)
     } else {
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(vertical = 14.dp)
     }
     Row(
         modifier = rowMod,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = colors.textPrimary,
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = value,
-                style = if (tabular) {
-                    MaterialTheme.typography.bodySmall.merge(TabularNumStyle)
-                } else {
-                    MaterialTheme.typography.bodySmall
-                },
-                color = valueColor ?: colors.textSecondary,
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
             )
-            when {
-                trailingIcon != null -> Icon(trailingIcon, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                showChevron -> Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        if (trailingContent != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = value,
+                    style = if (tabular) {
+                        MaterialTheme.typography.bodySmall.merge(TabularNumStyle)
+                    } else {
+                        MaterialTheme.typography.bodySmall
+                    },
+                    color = valueColor ?: colors.textSecondary,
+                )
+                trailingContent()
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = value,
+                    style = if (tabular) {
+                        MaterialTheme.typography.bodySmall.merge(TabularNumStyle)
+                    } else {
+                        MaterialTheme.typography.bodySmall
+                    },
+                    color = valueColor ?: colors.textSecondary,
+                )
+                when {
+                    trailingIcon != null -> Icon(trailingIcon, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                    showChevron -> Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                }
             }
         }
     }
@@ -739,7 +954,7 @@ private fun <T> AnimatedSegmentedControl(
     onSelect: (T) -> Unit,
 ) {
     val colors = DriveTheme.colors
-    val haptics = com.mxxjid.telegramdrive.ui.components.LocalAppHaptics.current
+    val haptics = LocalAppHaptics.current
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
 
     BoxWithConstraints(
@@ -748,7 +963,6 @@ private fun <T> AnimatedSegmentedControl(
             .height(42.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(12.dp))
             .padding(4.dp),
     ) {
         val slotWidth = maxWidth / options.size
@@ -764,8 +978,7 @@ private fun <T> AnimatedSegmentedControl(
                 .width(slotWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(9.dp))
-                .background(colors.card)
-                .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                .background(colors.card),
         )
 
         Row(modifier = Modifier.matchParentSize()) {

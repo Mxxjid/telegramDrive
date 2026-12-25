@@ -22,8 +22,8 @@ pub use error::DriveError;
 pub use gateway::{ProgressCallback, RemoteFileEntry, TelegramGateway, UploadedFile};
 pub use models::{
     current_timestamp_secs, ChunkManifest, ChunkPart, ContinueWatchingEntry, FileNode,
-    FileSortField, FolderNode, MediaFilter, PlaybackPosition, ProxyConfig, SortOrder,
-    StorageSource, TransferDirection, TransferStatus, TransferTask,
+    FileSortField, FolderDeleteSummary, FolderNode, MediaFilter, PlaybackPosition, ProxyConfig,
+    SortOrder, StorageBreakdown, StorageSource, TransferDirection, TransferStatus, TransferTask,
 };
 pub use sync::{
     decode_vault_caption, decode_virtual_path_caption, encode_vault_caption,

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EnhancedEncryption
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -78,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +117,8 @@ fun VaultTabScreen(
     onToggleVisibility: () -> Unit,
     onSetupVault: () -> Unit,
     onUnlockVault: () -> Unit,
+    biometricUnlockAvailable: Boolean = false,
+    onBiometricUnlock: (() -> Unit)? = null,
     onLockVault: () -> Unit,
     onUploadUris: (List<Uri>) -> Unit,
     onOpenFile: (MediaViewerTarget) -> Unit,
@@ -179,6 +183,8 @@ fun VaultTabScreen(
                         onPassphraseChanged = onPassphraseChanged,
                         onToggleVisibility = onToggleVisibility,
                         onUnlock = onUnlockVault,
+                        biometricUnlockAvailable = biometricUnlockAvailable,
+                        onBiometricUnlock = onBiometricUnlock,
                     )
 
                     VaultTabStatus.Unlocked -> VaultUnlockedContent(
@@ -450,9 +456,17 @@ private fun VaultLockedContent(
     onPassphraseChanged: (String) -> Unit,
     onToggleVisibility: () -> Unit,
     onUnlock: () -> Unit,
+    biometricUnlockAvailable: Boolean = false,
+    onBiometricUnlock: (() -> Unit)? = null,
 ) {
     val colors = DriveTheme.colors
     val visual = if (state.passphraseVisible) VisualTransformation.None else PasswordVisualTransformation()
+
+    LaunchedEffect(biometricUnlockAvailable) {
+        if (biometricUnlockAvailable && onBiometricUnlock != null) {
+            onBiometricUnlock()
+        }
+    }
 
     VaultHeroAura {
         Column(
@@ -556,6 +570,32 @@ private fun VaultLockedContent(
                         )
                     } else {
                         Text("Unlock Vault", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (biometricUnlockAvailable && onBiometricUnlock != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onBiometricUnlock,
+                        enabled = !state.isBusy,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.success.copy(alpha = if (colors.isLight) 0.10f else 0.14f),
+                            contentColor = colors.success,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .pressScale(enabled = !state.isBusy, pressedScale = 0.97f, hapticOnPress = true),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Unlock with Biometrics", fontWeight = FontWeight.Bold)
                     }
                 }
             }

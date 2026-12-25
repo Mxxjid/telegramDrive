@@ -34,6 +34,12 @@
 -dontwarn androidx.media3.**
 
 # ==============================================================================
+# AndroidX Biometric
+# ==============================================================================
+-keep class androidx.biometric.** { *; }
+-dontwarn androidx.biometric.**
+
+# ==============================================================================
 # Keep stack trace line numbers for crash diagnostics
 # ==============================================================================
 -keepattributes SourceFile,LineNumberTable

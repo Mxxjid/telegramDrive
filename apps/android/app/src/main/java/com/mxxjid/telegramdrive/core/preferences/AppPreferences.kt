@@ -38,7 +38,9 @@ data class AppPreferencesState(
     val defaultDriveLayout: DefaultDriveLayout = DefaultDriveLayout.GRID,
     val hapticsEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
+    val appLockBiometricEnabled: Boolean = false,
     val appLockTimeout: LockTimeout = LockTimeout.FIVE_MIN,
+    val vaultBiometricEnabled: Boolean = false,
     val vaultAutoLockTimeout: LockTimeout = LockTimeout.FIVE_MIN,
 )
 
@@ -51,7 +53,9 @@ class AppPreferences(context: Context) {
             defaultDriveLayout = parseDriveLayout(prefs[KEY_DEFAULT_LAYOUT]),
             hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
+            appLockBiometricEnabled = prefs[KEY_APP_LOCK_BIOMETRIC_ENABLED] ?: false,
             appLockTimeout = parseLockTimeout(prefs[KEY_APP_LOCK_TIMEOUT]),
+            vaultBiometricEnabled = prefs[KEY_VAULT_BIOMETRIC_ENABLED] ?: false,
             vaultAutoLockTimeout = parseLockTimeout(prefs[KEY_VAULT_AUTO_LOCK_TIMEOUT]),
         )
     }
@@ -72,6 +76,14 @@ class AppPreferences(context: Context) {
         dataStore.edit { it[KEY_APP_LOCK_ENABLED] = enabled }
     }
 
+    suspend fun setAppLockBiometricEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_APP_LOCK_BIOMETRIC_ENABLED] = enabled }
+    }
+
+    suspend fun setVaultBiometricEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_VAULT_BIOMETRIC_ENABLED] = enabled }
+    }
+
     suspend fun setAppLockTimeout(timeout: LockTimeout) {
         dataStore.edit { it[KEY_APP_LOCK_TIMEOUT] = timeout.name }
     }
@@ -85,7 +97,9 @@ class AppPreferences(context: Context) {
         private val KEY_DEFAULT_LAYOUT = stringPreferencesKey("default_drive_layout")
         private val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        private val KEY_APP_LOCK_BIOMETRIC_ENABLED = booleanPreferencesKey("app_lock_biometric_enabled")
         private val KEY_APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
+        private val KEY_VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
         private val KEY_VAULT_AUTO_LOCK_TIMEOUT = stringPreferencesKey("vault_auto_lock_timeout")
 
         fun parseThemeMode(raw: String?): ThemeMode =

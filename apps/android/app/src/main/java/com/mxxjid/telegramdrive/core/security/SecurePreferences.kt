@@ -96,6 +96,21 @@ class SecurePreferences(context: Context) {
         return runCatching { decrypt(blob) }.getOrNull()
     }
 
+    /**
+     * Stores the Vault passphrase wrapped directly by the hardware biometric-gated
+     * Android Keystore key (`td_vault_biometric_key`). Never log or expose this value.
+     */
+    fun saveVaultBiometricBlob(blob: String?) {
+        if (blob.isNullOrBlank()) {
+            prefs.edit().remove(KEY_VAULT_BIOMETRIC_BLOB).apply()
+            return
+        }
+        prefs.edit().putString(KEY_VAULT_BIOMETRIC_BLOB, blob).apply()
+    }
+
+    fun loadVaultBiometricBlob(): String? =
+        prefs.getString(KEY_VAULT_BIOMETRIC_BLOB, null)?.takeIf { it.isNotBlank() }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -148,5 +163,6 @@ class SecurePreferences(context: Context) {
         private const val KEY_PROXY = "proxy_v1"
         private const val KEY_API_CREDS = "api_creds_v1"
         private const val KEY_APP_LOCK_PIN = "app_lock_pin_v1"
+        private const val KEY_VAULT_BIOMETRIC_BLOB = "vault_biometric_blob_v1"
     }
 }
