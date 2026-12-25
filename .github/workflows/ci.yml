@@ -6,12 +6,72 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build and release
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - android
+          - desktop
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.resolve.outputs.android }}
+      desktop: ${{ steps.resolve.outputs.desktop }}
+      rust: ${{ steps.resolve.outputs.rust }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed paths
+        if: github.event_name != 'workflow_dispatch'
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            android:
+              - 'apps/android/**'
+              - 'crates/**'
+            desktop:
+              - 'apps/desktop/**'
+              - 'crates/drive-core/**'
+            rust:
+              - 'crates/**'
+              - 'Cargo.toml'
+
+      - name: Resolve build matrix
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            CHOICE="${{ github.event.inputs.platform }}"
+            if [ "$CHOICE" = "all" ] || [ "$CHOICE" = "android" ]; then
+              echo "android=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "android=false" >> "$GITHUB_OUTPUT"
+            fi
+            if [ "$CHOICE" = "all" ] || [ "$CHOICE" = "desktop" ]; then
+              echo "desktop=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "desktop=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=${{ steps.filter.outputs.android }}" >> "$GITHUB_OUTPUT"
+            echo "desktop=${{ steps.filter.outputs.desktop }}" >> "$GITHUB_OUTPUT"
+            echo "rust=${{ steps.filter.outputs.rust }}" >> "$GITHUB_OUTPUT"
+          fi
+
   rust-check:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,7 +90,8 @@ jobs:
         run: cargo test --workspace
 
   android-apk:
-    needs: rust-check
+    needs: [changes, rust-check]
+    if: always() && needs.changes.outputs.android == 'true' && needs.rust-check.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -116,23 +177,24 @@ jobs:
       - name: Test and assemble Android R8 release APK
         run: |
           gradle -p apps/android :app:testDebugUnitTest :app:assembleRelease
-          VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "TelegramDrive-v${VERSION}.apk"
-          ls -lh "TelegramDrive-v${VERSION}.apk"
+          ANDROID_VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "TelegramDrive-android-v${ANDROID_VERSION}.apk"
+          ls -lh "TelegramDrive-android-v${ANDROID_VERSION}.apk"
 
       - name: Clean up decoded keystore
         if: always()
         run: rm -f apps/android/ci-signing.p12
 
-      - name: Upload R8 release APK artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: telegram-drive-android-apk
-          path: TelegramDrive-v*.apk
+          path: TelegramDrive-android-v*.apk
           if-no-files-found: error
 
   linux-deb:
-    needs: rust-check
+    needs: [changes, rust-check]
+    if: always() && needs.changes.outputs.desktop == 'true' && needs.rust-check.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -181,26 +243,26 @@ jobs:
         working-directory: apps/desktop
         run: |
           npx tauri build --bundles deb
-          VERSION="$(node -p "require('./package.json').version")"
+          DESKTOP_VERSION="$(node -p "require('./package.json').version")"
           DEB_SRC="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)"
           if [ -z "$DEB_SRC" ]; then
             echo "ERROR: No .deb bundle produced!" >&2
             exit 1
           fi
           dpkg-deb --info "$DEB_SRC"
-          cp "$DEB_SRC" "${GITHUB_WORKSPACE}/TelegramDrive-v${VERSION}-amd64.deb"
-          ls -lh "${GITHUB_WORKSPACE}/TelegramDrive-v${VERSION}-amd64.deb"
+          cp "$DEB_SRC" "${GITHUB_WORKSPACE}/TelegramDrive-linux-v${DESKTOP_VERSION}-amd64.deb"
+          ls -lh "${GITHUB_WORKSPACE}/TelegramDrive-linux-v${DESKTOP_VERSION}-amd64.deb"
 
       - name: Upload Linux .deb artifact
         uses: actions/upload-artifact@v4
         with:
           name: telegram-drive-linux-deb
-          path: TelegramDrive-v*-amd64.deb
+          path: TelegramDrive-linux-v*-amd64.deb
           if-no-files-found: error
 
-  publish-release:
-    needs: [android-apk, linux-deb]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  publish-android-release:
+    needs: [changes, android-apk]
+    if: always() && needs.android-apk.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -208,26 +270,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download release artifacts
+      - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
+          name: telegram-drive-android-apk
           path: release-assets
-          merge-multiple: true
 
-      - name: Publish multi-platform GitHub Release
+      - name: Publish Android GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -lh release-assets/
-          VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          TAG="v${VERSION}"
-          ASSETS=(release-assets/TelegramDrive-"${TAG}".apk release-assets/TelegramDrive-"${TAG}"-amd64.deb)
+          ANDROID_VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG="android-v${ANDROID_VERSION}"
+          ASSET="release-assets/TelegramDrive-android-v${ANDROID_VERSION}.apk"
+          ls -lh "$ASSET"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release upload "$TAG" "$ASSET" --clobber
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --title "Telegram Drive ${TAG}" \
-              --notes "Automated multi-platform release (${TAG}): Android arm64-v8a signed APK + Linux amd64 .deb (Tauri v2)." \
-              --target "$GITHUB_SHA" \
-              --latest
+            gh release create "$TAG" "$ASSET" \
+              --title "Telegram Drive Android v${ANDROID_VERSION}" \
+              --notes "Automated Android R8 release build (${TAG}) for arm64-v8a." \
+              --target "$GITHUB_SHA"
+          fi
+
+  publish-desktop-release:
+    needs: [changes, linux-deb]
+    if: always() && needs.linux-deb.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux .deb artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: telegram-drive-linux-deb
+          path: release-assets
+
+      - name: Publish Linux Desktop GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DESKTOP_VERSION="$(jq -r '.version' apps/desktop/package.json)"
+          TAG="desktop-v${DESKTOP_VERSION}"
+          ASSET="release-assets/TelegramDrive-linux-v${DESKTOP_VERSION}-amd64.deb"
+          ls -lh "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "Telegram Drive Desktop v${DESKTOP_VERSION}" \
+              --notes "Automated Linux amd64 .deb release build (${TAG}, Tauri v2)." \
+              --target "$GITHUB_SHA"
           fi
