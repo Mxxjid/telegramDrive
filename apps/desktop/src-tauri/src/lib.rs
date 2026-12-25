@@ -8,7 +8,7 @@ use engine::DesktopEngine;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("info")
+        .with_max_level(tracing::Level::INFO)
         .try_init();
 
     let engine = DesktopEngine::open_default()
