@@ -15,6 +15,12 @@ local.properties
 apps/android/app/src/main/java/uniffi/
 apps/android/app/src/main/jniLibs/
 
+# Desktop Tauri / Vite build outputs
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+*.deb
+
 # Telegram sessions & local databases
 *.session
 *.db

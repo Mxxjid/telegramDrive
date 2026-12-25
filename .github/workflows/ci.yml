@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   rust-check:
@@ -116,7 +116,9 @@ jobs:
       - name: Test and assemble Android R8 release APK
         run: |
           gradle -p apps/android :app:testDebugUnitTest :app:assembleRelease
-          ls -lh apps/android/app/build/outputs/apk/release/app-release.apk
+          VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "TelegramDrive-v${VERSION}.apk"
+          ls -lh "TelegramDrive-v${VERSION}.apk"
 
       - name: Clean up decoded keystore
         if: always()
@@ -125,25 +127,107 @@ jobs:
       - name: Upload R8 release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: telegram-drive-android-release-apk
-          path: apps/android/app/build/outputs/apk/release/app-release.apk
+          name: telegram-drive-android-apk
+          path: TelegramDrive-v*.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  linux-deb:
+    needs: rust-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tauri v2 Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config \
+            build-essential \
+            libxdo-dev
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts for desktop
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install frontend dependencies and build
+        working-directory: apps/desktop
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+          npm run build
+
+      - name: Run desktop Rust unit tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Build Tauri v2 Linux .deb package
+        working-directory: apps/desktop
+        run: |
+          npx tauri build --bundles deb
+          VERSION="$(node -p "require('./package.json').version")"
+          DEB_SRC="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)"
+          if [ -z "$DEB_SRC" ]; then
+            echo "ERROR: No .deb bundle produced!" >&2
+            exit 1
+          fi
+          dpkg-deb --info "$DEB_SRC"
+          cp "$DEB_SRC" "${GITHUB_WORKSPACE}/TelegramDrive-v${VERSION}-amd64.deb"
+          ls -lh "${GITHUB_WORKSPACE}/TelegramDrive-v${VERSION}-amd64.deb"
+
+      - name: Upload Linux .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-drive-linux-deb
+          path: TelegramDrive-v*-amd64.deb
+          if-no-files-found: error
+
+  publish-release:
+    needs: [android-apk, linux-deb]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish multi-platform GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -lh release-assets/
           VERSION="$(grep -E '^\s*versionName\s*=' apps/android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
           TAG="v${VERSION}"
-          ASSET="TelegramDrive-${TAG}.apk"
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "$ASSET"
+          ASSETS=(release-assets/TelegramDrive-"${TAG}".apk release-assets/TelegramDrive-"${TAG}"-amd64.deb)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "$ASSET" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "Telegram Drive ${TAG}" \
-              --notes "Automated R8 release build (${TAG}) for arm64-v8a." \
+              --notes "Automated multi-platform release (${TAG}): Android arm64-v8a signed APK + Linux amd64 .deb (Tauri v2)." \
               --target "$GITHUB_SHA" \
               --latest
           fi

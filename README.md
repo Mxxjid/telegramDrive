@@ -9,10 +9,11 @@ A native Android client powered by a shared Rust MTProto core — direct device-
 [![Release](https://img.shields.io/github/v/release/Mxxjid/telegramDrive?style=flat-square&color=00B4D8)](https://github.com/Mxxjid/telegramDrive/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mxxjid/telegramDrive/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Mxxjid/telegramDrive/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Mxxjid/telegramDrive/releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-amd64%20(.deb)-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/Mxxjid/telegramDrive/releases/latest)
 [![Core](https://img.shields.io/badge/Rust-drive--core%20%2B%20UniFFI-DEA584?style=flat-square&logo=rust&logoColor=white)](crates/drive-core)
 [![UI](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](apps/android)
 
-[Download Latest APK (`v1.0.0`)](https://github.com/Mxxjid/telegramDrive/releases/latest) · [Architecture](#architecture--repository-structure) · [Security (`TDV1`)](#security--vault-encryption-tdv1) · [Building from Source](#building-from-source)
+[Download Latest Release (`v1.2.0`)](https://github.com/Mxxjid/telegramDrive/releases/latest) · [Architecture](#architecture--repository-structure) · [Security (`TDV1`)](#security--vault-encryption-tdv1) · [Building from Source](#building-from-source)
 
 </div>
 
@@ -113,8 +114,13 @@ Sensitive files uploaded to the **Vault** tab are end-to-end encrypted on your d
 
 ## Getting Started
 
-1. **Download & Install:** Grab `TelegramDrive-v1.0.0.apk` from the [latest GitHub Release](https://github.com/Mxxjid/telegramDrive/releases/latest) (Android `8.0+`, `arm64-v8a`).
-   - Release builds are signed with a persistent repository CI keystore (`ciRelease`) so future updates install in place without uninstalling.
+1. **Download & Install:**
+   - **Android (`8.0+`, `arm64-v8a`):** Grab `TelegramDrive-v1.2.0.apk` from the [latest GitHub Release](https://github.com/Mxxjid/telegramDrive/releases/latest).
+     - Release builds are signed with a persistent repository CI keystore (`ciRelease`) so future updates install in place without uninstalling.
+   - **Linux (`amd64`, `.deb`):** Grab `TelegramDrive-v1.2.0-amd64.deb` from the [latest GitHub Release](https://github.com/Mxxjid/telegramDrive/releases/latest) and install via:
+     ```bash
+     sudo apt install ./TelegramDrive-v1.2.0-amd64.deb
+     ```
 2. **Create Your Personal Telegram API Keys (free, ~1 minute):**
    1. Open [https://my.telegram.org/apps](https://my.telegram.org/apps) and sign in with your Telegram account.
    2. Tap **API development tools** and create a new app (any app title & short name work).

@@ -4,6 +4,9 @@ members = [
     "crates/drive-core",
     "crates/drive-ffi",
 ]
+exclude = [
+    "apps/desktop/src-tauri",
+]
 
 [profile.release]
 opt-level = 3
