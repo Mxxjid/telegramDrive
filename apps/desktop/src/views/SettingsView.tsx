@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  Download,
   FolderOpen,
   KeyRound,
   LogOut,
   Monitor,
   Moon,
+  RefreshCw,
   Shield,
   Sun,
   Trash2,
@@ -16,6 +18,7 @@ import type {
   ProxyConfig,
   StorageBreakdown,
   ThemeMode,
+  UpdateCheckResult,
 } from "../types";
 import { api, clearMemoryPreviewCache } from "../lib/api";
 import { formatBytes } from "../lib/format";
@@ -33,6 +36,10 @@ export function SettingsView({
   onOpenProxy,
   onEditApiKeys,
   onSignOut,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
+  onOpenUpdateModal,
   onToast,
 }: {
   version: string;
@@ -47,6 +54,10 @@ export function SettingsView({
   onOpenProxy: () => void;
   onEditApiKeys: () => void;
   onSignOut: () => Promise<void>;
+  updateInfo: UpdateCheckResult | null;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => Promise<void>;
+  onOpenUpdateModal: () => void;
   onToast: (text: string, kind: "info" | "success" | "error") => void;
 }) {
   const [breakdown, setBreakdown] = useState<StorageBreakdown | null>(null);
@@ -305,6 +316,48 @@ export function SettingsView({
             <span className="tnum text-xs font-semibold text-[var(--td-text-secondary)]">
               v{version}
             </span>
+          </div>
+
+          <div className="mt-2 flex items-center justify-between border-t border-[var(--td-border)]/50 pt-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-[var(--td-text)]">Software Update</p>
+                {updateInfo?.updateAvailable && (
+                  <span className="tnum rounded-full bg-[var(--td-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--td-accent)]">
+                    v{updateInfo.latestVersion}
+                  </span>
+                )}
+              </div>
+              <p className="tnum text-xs text-[var(--td-text-muted)]">
+                {checkingUpdate
+                  ? "Checking GitHub Releases…"
+                  : updateInfo?.updateAvailable
+                    ? `Update available: v${updateInfo.latestVersion}`
+                    : updateInfo
+                      ? "You're up to date"
+                      : `Current version v${version}`}
+              </p>
+            </div>
+            {updateInfo?.updateAvailable ? (
+              <button
+                type="button"
+                onClick={onOpenUpdateModal}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--td-accent)] px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:brightness-110"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Install Update
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onCheckUpdate}
+                disabled={checkingUpdate}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--td-surface)] px-3.5 py-1.5 text-xs font-bold text-[var(--td-text)] transition hover:brightness-110 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[var(--td-accent)] ${checkingUpdate ? "animate-spin" : ""}`} />
+                {checkingUpdate ? "Checking…" : "Check for Updates"}
+              </button>
+            )}
           </div>
         </section>
 

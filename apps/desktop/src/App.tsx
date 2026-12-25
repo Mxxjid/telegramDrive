@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  Cloud,
   FileText,
   Folder,
   Image as ImageIcon,
@@ -25,13 +24,16 @@ import type {
   ToastKind,
   ToastMessage,
   TransferItem,
+  UpdateCheckResult,
   VaultStatus,
 } from "./types";
 import { api } from "./lib/api";
 import { extractErrorMessage, formatBytes } from "./lib/format";
+import { BrandMark } from "./components/BrandMark";
 import { ToastHost } from "./components/ToastHost";
 import { ProxyModal } from "./components/ProxyModal";
 import { TransferPillAndDrawer } from "./components/TransferDrawer";
+import { UpdateModal } from "./components/UpdateModal";
 import { FileDetailsModal, LightboxModal } from "./components/Modals";
 import { AuthView } from "./views/AuthView";
 import { DriveView } from "./views/DriveView";
@@ -73,6 +75,9 @@ export default function App() {
   const [lightboxFile, setLightboxFile] = useState<FileItem | null>(null);
   const [selectedFileModal, setSelectedFileModal] = useState<FileItem | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const showToast = useCallback((text: string, kind: ToastKind = "info") => {
     setToast({ id: Date.now() + Math.random(), text, kind });
@@ -80,7 +85,36 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.style.colorScheme = theme;
   }, [theme]);
+
+  // Silent non-blocking background update check shortly after launch
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      api
+        .checkForUpdates()
+        .then((res) => setUpdateInfo(res))
+        .catch(() => {});
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleCheckUpdate = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await api.checkForUpdates();
+      setUpdateInfo(res);
+      if (res.updateAvailable) {
+        setUpdateModalOpen(true);
+      } else {
+        showToast("You're up to date", "success");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [showToast]);
 
   const refreshFolderAndStorage = useCallback(
     async (fid: string | null = currentFolderId, field: SortField = sortBy, dir: SortDir = sortDir) => {
@@ -341,9 +375,7 @@ export default function App() {
       {/* Left Sidebar (240px) */}
       <aside className="flex w-60 shrink-0 flex-col border-r border-[var(--td-border)]/70 bg-[var(--td-sidebar)] px-3.5 py-5">
         <div className="mb-6 flex items-center gap-2.5 px-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--td-accent-soft)] text-[var(--td-accent)]">
-            <Cloud className="h-5 w-5" />
-          </div>
+          <BrandMark className="h-9 w-9 shrink-0" />
           <div className="min-w-0">
             <h1 className="truncate text-sm font-extrabold text-[var(--td-text)]">TelegramDrive</h1>
             <div className="flex items-center gap-1.5">
@@ -414,7 +446,13 @@ export default function App() {
           }`}
         >
           <Settings className="h-4.5 w-4.5" />
-          Settings
+          <span className="flex-1 text-left">Settings</span>
+          {updateInfo?.updateAvailable && (
+            <span
+              title={`Update available: v${updateInfo.latestVersion}`}
+              className="h-2 w-2 rounded-full bg-[var(--td-accent)]"
+            />
+          )}
         </button>
       </aside>
 
@@ -486,6 +524,10 @@ export default function App() {
             onOpenProxy={() => setProxyOpen(true)}
             onEditApiKeys={() => setForceAuthView(true)}
             onSignOut={handleSignOut}
+            updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            onCheckUpdate={handleCheckUpdate}
+            onOpenUpdateModal={() => setUpdateModalOpen(true)}
             onToast={showToast}
           />
         )}
@@ -549,6 +591,14 @@ export default function App() {
           file={lightboxFile}
           onClose={() => setLightboxFile(null)}
           onDownload={() => handleDownloadFile(lightboxFile)}
+        />
+      )}
+
+      {updateModalOpen && updateInfo && (
+        <UpdateModal
+          update={updateInfo}
+          onClose={() => setUpdateModalOpen(false)}
+          onToast={showToast}
         />
       )}
 

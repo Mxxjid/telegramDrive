@@ -117,3 +117,26 @@ export interface ToastMessage {
   text: string;
   kind: ToastKind;
 }
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseNotes: string;
+  releaseUrl: string;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number;
+}
+
+export interface UpdateProgressEvent {
+  downloadedBytes: number;
+  totalBytes: number;
+  stage: "downloading" | "installing" | "done";
+}
+
+export interface InstallUpdateResult {
+  installed: boolean;
+  fallbackOpened: boolean;
+  message: string;
+}

@@ -1,10 +1,12 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @import "@fontsource/plus-jakarta-sans/500.css";
 @import "@fontsource/plus-jakarta-sans/600.css";
 @import "@fontsource/plus-jakarta-sans/700.css";
 @import "@fontsource/plus-jakarta-sans/800.css";
 
 :root {
+  color-scheme: light;
   --td-bg: #f8fafc;
   --td-sidebar: #ffffff;
   --td-card: #ffffff;
@@ -22,12 +24,13 @@
 }
 
 .dark {
+  color-scheme: dark;
   --td-bg: #09090b;
   --td-sidebar: #0c0c10;
   --td-card: #121216;
   --td-surface: #1a1a21;
-  --td-elevated: #18181f;
-  --td-border: #26262f;
+  --td-elevated: #16161c;
+  --td-border: rgba(255, 255, 255, 0.1);
   --td-accent: #38bdf8;
   --td-accent-soft: rgba(56, 189, 248, 0.14);
   --td-success: #10b981;

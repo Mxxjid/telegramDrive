@@ -315,3 +315,27 @@ pub fn vault_lock(engine: EngineState<'_>) -> Result<String, String> {
 pub fn list_vault_files(engine: EngineState<'_>) -> Result<Vec<FileDto>, String> {
     engine.list_vault_files()
 }
+
+#[tauri::command]
+pub async fn check_for_updates(
+    engine: EngineState<'_>,
+) -> Result<crate::updater::UpdateCheckResult, String> {
+    let proxy = engine.current_config().proxy;
+    crate::updater::check_for_updates(proxy.as_ref()).await
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    engine: EngineState<'_>,
+    asset_url: String,
+    asset_name: String,
+) -> Result<crate::updater::InstallUpdateResult, String> {
+    let proxy = engine.current_config().proxy;
+    crate::updater::download_and_install_update(asset_url, asset_name, proxy.as_ref(), app).await
+}
+
+#[tauri::command]
+pub fn relaunch_app(app: AppHandle) {
+    app.restart();
+}

@@ -7,8 +7,8 @@ import {
   KeyRound,
   Search,
   Shield,
-  Cloud,
 } from "lucide-react";
+import { BrandMark } from "../components/BrandMark";
 import type { AuthState, ProxyConfig } from "../types";
 import {
   COUNTRIES,
@@ -188,9 +188,7 @@ export function AuthView({
 
       <div className="w-full max-w-md rounded-3xl border border-[var(--td-border)] bg-[var(--td-card)] p-8 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--td-accent-soft)] text-[var(--td-accent)]">
-            <Cloud className="h-7 w-7" />
-          </div>
+          <BrandMark className="mb-3 h-14 w-14 shadow-lg" />
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--td-text)]">
             TelegramDrive
           </h1>

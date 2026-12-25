@@ -14,6 +14,8 @@ import type {
   StorageBreakdown,
   ThemeMode,
   TransferItem,
+  UpdateCheckResult,
+  InstallUpdateResult,
   VaultStatus,
 } from "../types";
 
@@ -78,6 +80,11 @@ export const api = {
   vaultUnlock: (passphrase: string) => invoke<VaultStatus>("vault_unlock", { passphrase }),
   vaultLock: () => invoke<VaultStatus>("vault_lock"),
   listVaultFiles: () => invoke<FileItem[]>("list_vault_files"),
+
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  downloadAndInstallUpdate: (assetUrl: string, assetName: string) =>
+    invoke<InstallUpdateResult>("download_and_install_update", { assetUrl, assetName }),
+  relaunchApp: () => invoke<void>("relaunch_app"),
 };
 
 // Lightweight in-memory Blob URL cache backed by Rust's 64 MiB LRU disk cache.

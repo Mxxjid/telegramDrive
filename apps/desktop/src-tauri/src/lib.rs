@@ -2,6 +2,7 @@ pub mod commands;
 pub mod config;
 pub mod engine;
 pub mod models;
+pub mod updater;
 
 use engine::DesktopEngine;
 
@@ -61,6 +62,9 @@ pub fn run() {
             commands::vault_unlock,
             commands::vault_lock,
             commands::list_vault_files,
+            commands::check_for_updates,
+            commands::download_and_install_update,
+            commands::relaunch_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TelegramDrive Desktop");

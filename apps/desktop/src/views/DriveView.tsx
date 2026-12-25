@@ -28,12 +28,19 @@ import type {
 import { api } from "../lib/api";
 import { cleanDisplayName, extractErrorMessage, formatBytes, formatShortDate } from "../lib/format";
 import { Thumbnail } from "../components/Thumbnail";
+import { DropdownMenu, type DropdownOption } from "../components/DropdownMenu";
 import {
   DeleteConfirmModal,
   FileDetailsModal,
   FolderNameModal,
   MoveModal,
 } from "../components/Modals";
+
+const SORT_OPTIONS: DropdownOption<"date:desc" | "name:asc" | "size:desc">[] = [
+  { value: "date:desc", label: "Newest", subtitle: "Date modified" },
+  { value: "name:asc", label: "Name A–Z", subtitle: "Alphabetical" },
+  { value: "size:desc", label: "Largest", subtitle: "File size" },
+];
 
 interface DriveViewProps {
   contents: FolderContents;
@@ -194,18 +201,14 @@ export function DriveView({
         </div>
 
         {/* Sort */}
-        <select
-          value={`${sortBy}:${sortDir}`}
-          onChange={(e) => {
-            const [f, d] = e.target.value.split(":") as [SortField, SortDir];
+        <DropdownMenu
+          value={`${sortBy}:${sortDir}` as "date:desc" | "name:asc" | "size:desc"}
+          options={SORT_OPTIONS}
+          onChange={(val) => {
+            const [f, d] = val.split(":") as [SortField, SortDir];
             onSortChange(f, d);
           }}
-          className="rounded-xl border border-[var(--td-border)] bg-[var(--td-card)] px-2.5 py-1.5 text-xs font-semibold text-[var(--td-text)] outline-none"
-        >
-          <option value="date:desc">Newest</option>
-          <option value="name:asc">Name A–Z</option>
-          <option value="size:desc">Largest</option>
-        </select>
+        />
 
         {/* Grid/List */}
         <div className="flex rounded-xl bg-[var(--td-surface)] p-0.5">
