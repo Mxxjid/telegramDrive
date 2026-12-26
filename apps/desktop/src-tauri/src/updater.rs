@@ -1,11 +1,10 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 
 use crate::config::DesktopProxyConfig;
 
@@ -13,6 +12,32 @@ const RELEASES_API_URL: &str =
     "https://api.github.com/repos/Mxxjid/telegramDrive/releases?per_page=20";
 const DESKTOP_TAG_PREFIX: &str = "desktop-v";
 const FALLBACK_RELEASES_URL: &str = "https://github.com/Mxxjid/telegramDrive/releases";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdatePlatform {
+    Linux,
+    Windows,
+}
+
+impl UpdatePlatform {
+    pub fn current() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            Self::Windows
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Self::Linux
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct GitHubAsset {
@@ -41,6 +66,7 @@ pub struct UpdateCheckResult {
     pub current_version: String,
     pub latest_version: String,
     pub update_available: bool,
+    pub platform: String,
     pub release_notes: String,
     pub release_url: String,
     pub asset_name: Option<String>,
@@ -89,17 +115,32 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
-fn select_deb_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
-    assets
-        .iter()
-        .find(|a| a.name.to_ascii_lowercase().ends_with("amd64.deb"))
-        .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".deb")))
+pub fn select_asset_for_platform(
+    assets: &[GitHubAsset],
+    platform: UpdatePlatform,
+) -> Option<&GitHubAsset> {
+    match platform {
+        UpdatePlatform::Linux => assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with("amd64.deb"))
+            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))),
+        UpdatePlatform::Windows => assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with("x64-setup.exe"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+            })
+            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))),
+    }
 }
 
-/// Selects the highest valid non-draft, non-prerelease `desktop-v*` release with a `.deb` asset.
-pub fn pick_latest_desktop_release(
+/// Selects the highest valid non-draft, non-prerelease `desktop-v*` release with a matching OS asset.
+pub fn pick_latest_desktop_release_for_platform(
     releases: &[GitHubRelease],
     current_version: &str,
+    platform: UpdatePlatform,
 ) -> UpdateCheckResult {
     let mut best: Option<((u64, u64, u64), &GitHubRelease, &GitHubAsset)> = None;
 
@@ -113,7 +154,7 @@ pub fn pick_latest_desktop_release(
         let Some(ver) = parse_semver(&release.tag_name) else {
             continue;
         };
-        let Some(asset) = select_deb_asset(&release.assets) else {
+        let Some(asset) = select_asset_for_platform(&release.assets, platform) else {
             continue;
         };
         match best {
@@ -129,6 +170,7 @@ pub fn pick_latest_desktop_release(
             current_version: current_version.to_string(),
             latest_version: latest,
             update_available,
+            platform: platform.as_str().to_string(),
             release_notes: release.body.clone().unwrap_or_default(),
             release_url: release.html_url.clone(),
             asset_name: Some(asset.name.clone()),
@@ -140,6 +182,7 @@ pub fn pick_latest_desktop_release(
             current_version: current_version.to_string(),
             latest_version: current_version.to_string(),
             update_available: false,
+            platform: platform.as_str().to_string(),
             release_notes: String::new(),
             release_url: FALLBACK_RELEASES_URL.to_string(),
             asset_name: None,
@@ -149,13 +192,21 @@ pub fn pick_latest_desktop_release(
     }
 }
 
+pub fn pick_latest_desktop_release(
+    releases: &[GitHubRelease],
+    current_version: &str,
+) -> UpdateCheckResult {
+    pick_latest_desktop_release_for_platform(releases, current_version, UpdatePlatform::current())
+}
+
 fn build_http_client(
     current_version: &str,
     proxy_cfg: Option<&DesktopProxyConfig>,
+    timeout: Duration,
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent(format!("TelegramDrive-Desktop/{current_version}"))
-        .timeout(Duration::from_secs(60));
+        .timeout(timeout);
 
     if let Some(p) = proxy_cfg.and_then(|c| c.to_core_proxy()) {
         let url = format!("socks5h://{}:{}", p.host.trim(), p.port);
@@ -175,7 +226,7 @@ pub async fn check_for_updates(
     proxy_cfg: Option<&DesktopProxyConfig>,
 ) -> Result<UpdateCheckResult, String> {
     let current = env!("CARGO_PKG_VERSION");
-    let client = build_http_client(current, proxy_cfg)?;
+    let client = build_http_client(current, proxy_cfg, Duration::from_secs(60))?;
     let response = client
         .get(RELEASES_API_URL)
         .header("Accept", "application/vnd.github+json")
@@ -195,15 +246,27 @@ pub async fn check_for_updates(
     Ok(pick_latest_desktop_release(&releases, current))
 }
 
-fn sanitize_deb_filename(raw: &str) -> String {
+pub fn sanitize_asset_filename_for_platform(raw: &str, platform: UpdatePlatform) -> String {
     let clean: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    if clean.ends_with(".deb") && clean.len() > 4 {
-        clean
-    } else {
-        "TelegramDrive-update-amd64.deb".to_string()
+    let lower = clean.to_ascii_lowercase();
+    match platform {
+        UpdatePlatform::Linux => {
+            if lower.ends_with(".deb") && clean.len() > 4 {
+                clean
+            } else {
+                "TelegramDrive-update-amd64.deb".to_string()
+            }
+        }
+        UpdatePlatform::Windows => {
+            if lower.ends_with(".exe") && clean.len() > 4 {
+                clean
+            } else {
+                "TelegramDrive-update-x64-setup.exe".to_string()
+            }
+        }
     }
 }
 
@@ -214,21 +277,7 @@ pub async fn download_and_install_update(
     app: AppHandle,
 ) -> Result<InstallUpdateResult, String> {
     let current = env!("CARGO_PKG_VERSION");
-    let client = reqwest::Client::builder()
-        .user_agent(format!("TelegramDrive-Desktop/{current}"))
-        .timeout(Duration::from_secs(600));
-    let client = if let Some(p) = proxy_cfg.and_then(|c| c.to_core_proxy()) {
-        let url = format!("socks5h://{}:{}", p.host.trim(), p.port);
-        let mut proxy = reqwest::Proxy::all(&url).map_err(|e| format!("invalid proxy URL: {e}"))?;
-        if let (Some(u), Some(pw)) = (p.username.as_deref(), p.password.as_deref()) {
-            proxy = proxy.basic_auth(u, pw);
-        }
-        client.proxy(proxy)
-    } else {
-        client
-    }
-    .build()
-    .map_err(|e| format!("failed to build download client: {e}"))?;
+    let client = build_http_client(current, proxy_cfg, Duration::from_secs(600))?;
 
     let response = client
         .get(&asset_url)
@@ -240,10 +289,10 @@ pub async fn download_and_install_update(
     }
 
     let total_bytes = response.content_length().unwrap_or(0);
-    let safe_name = sanitize_deb_filename(&asset_name);
-    let deb_path = PathBuf::from("/tmp").join(safe_name);
+    let safe_name = sanitize_asset_filename_for_platform(&asset_name, UpdatePlatform::current());
+    let package_path = std::env::temp_dir().join(safe_name);
 
-    let mut file = tokio::fs::File::create(&deb_path)
+    let mut file = tokio::fs::File::create(&package_path)
         .await
         .map_err(|e| format!("failed to create temp package: {e}"))?;
 
@@ -278,11 +327,68 @@ pub async fn download_and_install_update(
         .map_err(|e| format!("failed to flush downloaded package: {e}"))?;
     drop(file);
 
+    install_downloaded_package(&package_path, downloaded, total_bytes, &app).await
+}
+
+#[cfg(target_os = "windows")]
+async fn install_downloaded_package(
+    package_path: &Path,
+    downloaded: u64,
+    total_bytes: u64,
+    app: &AppHandle,
+) -> Result<InstallUpdateResult, String> {
+    let _ = app.emit(
+        "update:progress",
+        UpdateProgressEvent {
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.max(downloaded),
+            stage: "installing".to_string(),
+        },
+    );
+
+    // Spawn the NSIS installer detached so it can overwrite TelegramDrive.exe once we exit.
+    std::process::Command::new(package_path)
+        .spawn()
+        .map_err(|e| format!("failed to launch installer: {e}"))?;
+
+    let _ = app.emit(
+        "update:progress",
+        UpdateProgressEvent {
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.max(downloaded),
+            stage: "done".to_string(),
+        },
+    );
+
+    // Allow the IPC response and final progress event to reach the WebView2 UI before exiting
+    // so Windows releases the file lock on the running executable for in-place NSIS upgrade.
+    let app_to_exit = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        app_to_exit.exit(0);
+    });
+
+    Ok(InstallUpdateResult {
+        installed: true,
+        fallback_opened: false,
+        message: "Launching installer — app will close to finish updating...".to_string(),
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn install_downloaded_package(
+    package_path: &Path,
+    downloaded: u64,
+    total_bytes: u64,
+    app: &AppHandle,
+) -> Result<InstallUpdateResult, String> {
+    use tokio::process::Command;
+
     // Ensure Debian's `_apt` user can read the downloaded package cleanly without warnings.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&deb_path, std::fs::Permissions::from_mode(0o644))
+        std::fs::set_permissions(package_path, std::fs::Permissions::from_mode(0o644))
             .map_err(|e| format!("failed to set package permissions: {e}"))?;
     }
 
@@ -295,7 +401,7 @@ pub async fn download_and_install_update(
         },
     );
 
-    let deb_str = deb_path.to_string_lossy().to_string();
+    let deb_str = package_path.to_string_lossy().to_string();
     match Command::new("pkexec")
         .args(["apt-get", "install", "-y", "--allow-downgrades", &deb_str])
         .output()
@@ -343,7 +449,12 @@ pub async fn download_and_install_update(
 mod tests {
     use super::*;
 
-    fn mk_release(tag: &str, draft: bool, prerelease: bool, assets: Vec<(&str, u64)>) -> GitHubRelease {
+    fn mk_release(
+        tag: &str,
+        draft: bool,
+        prerelease: bool,
+        assets: Vec<(&str, u64)>,
+    ) -> GitHubRelease {
         GitHubRelease {
             tag_name: tag.to_string(),
             html_url: format!("https://github.com/Mxxjid/telegramDrive/releases/tag/{tag}"),
@@ -363,49 +474,163 @@ mod tests {
 
     #[test]
     fn semver_comparison_handles_multi_digit_versions() {
-        assert_eq!(parse_semver("desktop-v0.2.0"), Some((0, 2, 0)));
+        assert_eq!(parse_semver("desktop-v0.3.0"), Some((0, 3, 0)));
         assert_eq!(parse_semver("v1.10.3"), Some((1, 10, 3)));
         assert_eq!(parse_semver("invalid"), None);
-        assert!(is_newer_version("0.2.0", "0.2.1"));
+        assert!(is_newer_version("0.2.0", "0.3.0"));
         assert!(is_newer_version("0.2.0", "0.10.0"));
-        assert!(!is_newer_version("0.2.0", "0.2.0"));
-        assert!(!is_newer_version("0.10.0", "0.2.0"));
+        assert!(!is_newer_version("0.3.0", "0.3.0"));
+        assert!(!is_newer_version("0.10.0", "0.3.0"));
     }
 
     #[test]
-    fn picker_ignores_android_drafts_prereleases_and_selects_amd64_deb() {
+    fn picker_selects_platform_specific_assets_from_mixed_release_and_ignores_android() {
         let releases = vec![
-            mk_release("android-v9.9.9", false, false, vec![("TelegramDrive-android-v9.9.9.apk", 12_000)]),
-            mk_release("v1.2.0", false, false, vec![("TelegramDrive-v1.2.0-amd64.deb", 9_000)]),
-            mk_release("desktop-v0.9.0", true, false, vec![("TelegramDrive-linux-v0.9.0-amd64.deb", 9_000)]),
-            mk_release("desktop-v0.8.0", false, true, vec![("TelegramDrive-linux-v0.8.0-amd64.deb", 9_000)]),
             mk_release(
-                "desktop-v0.10.0",
+                "android-v9.9.9",
+                false,
+                false,
+                vec![("TelegramDrive-android-v9.9.9.apk", 12_000)],
+            ),
+            mk_release(
+                "v1.2.0",
+                false,
+                false,
+                vec![
+                    ("TelegramDrive-v1.2.0-amd64.deb", 9_000),
+                    ("TelegramDrive-v1.2.0-x64-setup.exe", 11_000),
+                ],
+            ),
+            mk_release(
+                "desktop-v0.9.0",
+                true,
+                false,
+                vec![
+                    ("TelegramDrive-linux-v0.9.0-amd64.deb", 9_000),
+                    ("TelegramDrive-windows-v0.9.0-x64-setup.exe", 11_000),
+                ],
+            ),
+            mk_release(
+                "desktop-v0.8.0",
+                false,
+                true,
+                vec![
+                    ("TelegramDrive-linux-v0.8.0-amd64.deb", 9_000),
+                    ("TelegramDrive-windows-v0.8.0-x64-setup.exe", 11_000),
+                ],
+            ),
+            mk_release(
+                "desktop-v0.3.0",
                 false,
                 false,
                 vec![
                     ("checksums.txt", 100),
-                    ("TelegramDrive-linux-v0.10.0-arm64.deb", 8_000),
-                    ("TelegramDrive-linux-v0.10.0-amd64.deb", 9_500_000),
+                    ("TelegramDrive-linux-v0.3.0-arm64.deb", 8_000),
+                    ("TelegramDrive-linux-v0.3.0-amd64.deb", 9_500_000),
+                    ("TelegramDrive-windows-v0.3.0-portable.exe", 10_200_000),
+                    ("TelegramDrive-windows-v0.3.0-x64-setup.exe", 10_800_000),
                 ],
             ),
-            mk_release("desktop-v0.2.0", false, false, vec![("TelegramDrive-linux-v0.2.0-amd64.deb", 9_300_000)]),
+            mk_release(
+                "desktop-v0.2.0",
+                false,
+                false,
+                vec![("TelegramDrive-linux-v0.2.0-amd64.deb", 9_300_000)],
+            ),
         ];
 
-        let res = pick_latest_desktop_release(&releases, "0.2.0");
-        assert!(res.update_available);
-        assert_eq!(res.latest_version, "0.10.0");
-        assert_eq!(res.asset_name.as_deref(), Some("TelegramDrive-linux-v0.10.0-amd64.deb"));
-        assert_eq!(res.asset_size, 9_500_000);
-        assert_eq!(res.release_notes, "Notes for desktop-v0.10.0");
+        let linux_res =
+            pick_latest_desktop_release_for_platform(&releases, "0.2.0", UpdatePlatform::Linux);
+        assert!(linux_res.update_available);
+        assert_eq!(linux_res.platform, "linux");
+        assert_eq!(linux_res.latest_version, "0.3.0");
+        assert_eq!(
+            linux_res.asset_name.as_deref(),
+            Some("TelegramDrive-linux-v0.3.0-amd64.deb")
+        );
+        assert_eq!(linux_res.asset_size, 9_500_000);
+        assert_eq!(linux_res.release_notes, "Notes for desktop-v0.3.0");
+
+        let win_res =
+            pick_latest_desktop_release_for_platform(&releases, "0.2.0", UpdatePlatform::Windows);
+        assert!(win_res.update_available);
+        assert_eq!(win_res.platform, "windows");
+        assert_eq!(win_res.latest_version, "0.3.0");
+        assert_eq!(
+            win_res.asset_name.as_deref(),
+            Some("TelegramDrive-windows-v0.3.0-x64-setup.exe")
+        );
+        assert_eq!(win_res.asset_size, 10_800_000);
+        assert_eq!(win_res.release_notes, "Notes for desktop-v0.3.0");
+
+        // Windows skips releases that only contain a Linux .deb asset
+        let linux_only = vec![mk_release(
+            "desktop-v0.4.0",
+            false,
+            false,
+            vec![("TelegramDrive-linux-v0.4.0-amd64.deb", 9_600_000)],
+        )];
+        let win_none =
+            pick_latest_desktop_release_for_platform(&linux_only, "0.3.0", UpdatePlatform::Windows);
+        assert!(!win_none.update_available);
+        assert_eq!(win_none.asset_name, None);
     }
 
     #[test]
-    fn sanitize_deb_filename_strips_traversal_characters() {
+    fn windows_asset_matcher_falls_back_cleanly() {
+        let setup_assets = vec![
+            GitHubAsset {
+                name: "TelegramDrive-win.exe".into(),
+                browser_download_url: "https://example.com/a".into(),
+                size: 1,
+            },
+            GitHubAsset {
+                name: "TelegramDrive-arm64-setup.exe".into(),
+                browser_download_url: "https://example.com/b".into(),
+                size: 2,
+            },
+        ];
         assert_eq!(
-            sanitize_deb_filename("../../evil/TelegramDrive-linux-v0.2.0-amd64.deb"),
-            "....evilTelegramDrive-linux-v0.2.0-amd64.deb"
+            select_asset_for_platform(&setup_assets, UpdatePlatform::Windows)
+                .map(|a| a.name.as_str()),
+            Some("TelegramDrive-arm64-setup.exe")
         );
-        assert_eq!(sanitize_deb_filename("not-a-deb.txt"), "TelegramDrive-update-amd64.deb");
+
+        let generic_exe = vec![GitHubAsset {
+            name: "TelegramDrive-win.exe".into(),
+            browser_download_url: "https://example.com/a".into(),
+            size: 1,
+        }];
+        assert_eq!(
+            select_asset_for_platform(&generic_exe, UpdatePlatform::Windows)
+                .map(|a| a.name.as_str()),
+            Some("TelegramDrive-win.exe")
+        );
+    }
+
+    #[test]
+    fn sanitize_asset_filename_strips_traversal_and_enforces_extension() {
+        assert_eq!(
+            sanitize_asset_filename_for_platform(
+                "../../evil/TelegramDrive-linux-v0.3.0-amd64.deb",
+                UpdatePlatform::Linux
+            ),
+            "....evilTelegramDrive-linux-v0.3.0-amd64.deb"
+        );
+        assert_eq!(
+            sanitize_asset_filename_for_platform("not-a-deb.txt", UpdatePlatform::Linux),
+            "TelegramDrive-update-amd64.deb"
+        );
+        assert_eq!(
+            sanitize_asset_filename_for_platform(
+                "..\\..\\evil\\TelegramDrive-windows-v0.3.0-x64-setup.exe",
+                UpdatePlatform::Windows
+            ),
+            "....evilTelegramDrive-windows-v0.3.0-x64-setup.exe"
+        );
+        assert_eq!(
+            sanitize_asset_filename_for_platform("wrong.deb", UpdatePlatform::Windows),
+            "TelegramDrive-update-x64-setup.exe"
+        );
     }
 }

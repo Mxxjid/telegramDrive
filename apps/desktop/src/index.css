@@ -21,6 +21,8 @@
   --td-text: #0f172a;
   --td-text-secondary: #475569;
   --td-text-muted: #94a3b8;
+  --td-scrollbar-thumb: rgba(100, 116, 139, 0.28);
+  --td-scrollbar-thumb-hover: rgba(100, 116, 139, 0.48);
 }
 
 .dark {
@@ -39,6 +41,8 @@
   --td-text: #f4f4f5;
   --td-text-secondary: #a1a1aa;
   --td-text-muted: #71717a;
+  --td-scrollbar-thumb: rgba(161, 161, 170, 0.24);
+  --td-scrollbar-thumb-hover: rgba(161, 161, 170, 0.44);
 }
 
 html,
@@ -48,8 +52,9 @@ body,
   margin: 0;
   background-color: var(--td-bg);
   color: var(--td-text);
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-weight: 500;
+  -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
 }
@@ -63,20 +68,30 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Sleek, minimal scrollbars across Chromium/Edge WebView2 (Windows) and WebKitGTK (Linux) */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.28);
+  background-color: var(--td-scrollbar-thumb);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.45);
+  background-color: var(--td-scrollbar-thumb-hover);
 }

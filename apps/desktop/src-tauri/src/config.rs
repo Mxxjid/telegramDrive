@@ -77,12 +77,16 @@ pub fn default_config_path() -> PathBuf {
         .join("config.json")
 }
 
+/// Local application data directory (`%LOCALAPPDATA%\telegram-drive` on Windows,
+/// `$XDG_DATA_HOME/telegram-drive` on Linux) for SQLite DB, session, temp parts, and cache.
 pub fn default_data_dir() -> PathBuf {
-    dirs::data_dir()
+    dirs::data_local_dir()
+        .or_else(dirs::data_dir)
         .unwrap_or_else(|| PathBuf::from("."))
         .join("telegram-drive")
 }
 
+/// Default downloads directory (`%USERPROFILE%\Downloads\TelegramDrive` on Windows).
 pub fn default_download_dir() -> PathBuf {
     dirs::download_dir()
         .unwrap_or_else(|| PathBuf::from("."))

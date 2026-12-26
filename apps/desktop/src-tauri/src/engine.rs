@@ -215,11 +215,19 @@ impl DesktopEngine {
             .filter(|h| !h.trim().is_empty())
             .ok_or_else(|| "API Hash not configured yet.".to_string())?;
 
+        let device_model = if cfg!(target_os = "windows") {
+            "TelegramDrive Windows Desktop"
+        } else if cfg!(target_os = "macos") {
+            "TelegramDrive macOS Desktop"
+        } else {
+            "TelegramDrive Linux Desktop"
+        };
+
         let client_cfg = ClientConfig {
             credentials: AppCredentials { api_id, api_hash },
             session_path: self.session_path.clone(),
             proxy: cfg.proxy.and_then(|p| p.to_core_proxy()),
-            device_model: "TelegramDrive Linux Desktop".to_string(),
+            device_model: device_model.to_string(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
         };
 

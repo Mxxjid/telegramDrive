@@ -23,6 +23,9 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
   const [progress, setProgress] = useState<UpdateProgressEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const isWindows =
+    update.platform === "windows" || (update.assetName?.toLowerCase().endsWith(".exe") ?? false);
+
   useEffect(() => {
     const unlisten = listen<UpdateProgressEvent>("update:progress", (event) => {
       setProgress(event.payload);
@@ -46,7 +49,12 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
       const res = await api.downloadAndInstallUpdate(update.assetUrl, update.assetName);
       if (res.installed) {
         setStage("installed");
-        onToast("Update installed — ready to restart", "success");
+        onToast(
+          isWindows
+            ? "Launching installer — app will close to finish updating..."
+            : "Update installed — ready to restart",
+          "success",
+        );
       } else if (res.fallbackOpened) {
         setStage("fallback");
         onToast(res.message, "info");
@@ -111,7 +119,9 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
                 <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--td-accent)]" />
                 {stage === "downloading"
                   ? `Downloading ${formatBytes(progress?.downloadedBytes ?? 0)}${totalBytes > 0 ? ` / ${formatBytes(totalBytes)}` : ""}…`
-                  : "Waiting for system authorization…"}
+                  : isWindows
+                    ? "Launching installer…"
+                    : "Waiting for system authorization…"}
               </span>
               {stage === "downloading" && totalBytes > 0 && (
                 <span className="tnum text-[var(--td-accent)]">{pct}%</span>
@@ -131,7 +141,9 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
         {stage === "installed" && (
           <div className="mb-4 flex items-center gap-2.5 rounded-xl bg-emerald-500/12 p-3.5 text-xs font-semibold text-emerald-400">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            Update installed! Restart TelegramDrive to launch v{update.latestVersion}.
+            {isWindows
+              ? "Launching installer — app will close to finish updating..."
+              : `Update installed! Restart TelegramDrive to launch v${update.latestVersion}.`}
           </div>
         )}
 
@@ -159,13 +171,15 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
 
           <div className="flex items-center gap-2">
             {stage === "installed" ? (
-              <button
-                type="button"
-                onClick={() => api.relaunchApp()}
-                className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-              >
-                Restart Now
-              </button>
+              isWindows ? null : (
+                <button
+                  type="button"
+                  onClick={() => api.relaunchApp()}
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+                >
+                  Restart Now
+                </button>
+              )
             ) : (
               <>
                 {stage !== "downloading" && stage !== "installing" && (
@@ -184,7 +198,7 @@ export function UpdateModal({ update, onClose, onToast }: UpdateModalProps) {
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--td-accent)] px-4 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download & Install
+                    {isWindows ? "Download & Run Installer" : "Download & Install"}
                   </button>
                 )}
               </>

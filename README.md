@@ -9,11 +9,12 @@ A native Android client powered by a shared Rust MTProto core — direct device-
 [![Release](https://img.shields.io/github/v/release/Mxxjid/telegramDrive?style=flat-square&color=00B4D8)](https://github.com/Mxxjid/telegramDrive/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mxxjid/telegramDrive/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Mxxjid/telegramDrive/actions/workflows/ci.yml)
 [![Android Release](https://img.shields.io/badge/Android-v1.1.0%20(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Mxxjid/telegramDrive/releases/tag/android-v1.1.0)
-[![Linux Release](https://img.shields.io/badge/Linux-v0.2.0%20(.deb)-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.2.0)
+[![Linux Release](https://img.shields.io/badge/Linux-v0.3.0%20(.deb)-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0)
+[![Windows Release](https://img.shields.io/badge/Windows-v0.3.0%20(x64--setup.exe)-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0)
 [![Core](https://img.shields.io/badge/Rust-drive--core%20%2B%20UniFFI-DEA584?style=flat-square&logo=rust&logoColor=white)](crates/drive-core)
 [![UI](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](apps/android)
 
-[Android APK (`android-v1.1.0`)](https://github.com/Mxxjid/telegramDrive/releases/tag/android-v1.1.0) · [Linux `.deb` (`desktop-v0.2.0`)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.2.0) · [Architecture](#architecture--repository-structure) · [Security (`TDV1`)](#security--vault-encryption-tdv1) · [Building from Source](#building-from-source)
+[Android APK (`android-v1.1.0`)](https://github.com/Mxxjid/telegramDrive/releases/tag/android-v1.1.0) · [Linux `.deb` (`desktop-v0.3.0`)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0) · [Windows `setup.exe` (`desktop-v0.3.0`)](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0) · [Architecture](#architecture--repository-structure) · [Security (`TDV1`)](#security--vault-encryption-tdv1) · [Building from Source](#building-from-source)
 
 </div>
 
@@ -114,13 +115,14 @@ Sensitive files uploaded to the **Vault** tab are end-to-end encrypted on your d
 
 ## Getting Started
 
-1. **Download & Install:** (Android and Linux Desktop ship on independent release tags.)
+1. **Download & Install:** (Android and Desktop ship on independent release tags.)
    - **Android (`8.0+`, `arm64-v8a`):** Grab `TelegramDrive-android-v1.1.0.apk` from the [`android-v1.1.0` release](https://github.com/Mxxjid/telegramDrive/releases/tag/android-v1.1.0).
      - Release builds are signed with a persistent repository CI keystore (`ciRelease`) so future updates install in place without uninstalling.
-   - **Linux (`amd64`, `.deb`):** Grab `TelegramDrive-linux-v0.2.0-amd64.deb` from the [`desktop-v0.2.0` release](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.2.0) and install via:
+   - **Linux (`amd64`, `.deb`):** Grab `TelegramDrive-linux-v0.3.0-amd64.deb` from the [`desktop-v0.3.0` release](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0) and install via:
      ```bash
-     sudo apt install ./TelegramDrive-linux-v0.2.0-amd64.deb
+     sudo apt install ./TelegramDrive-linux-v0.3.0-amd64.deb
      ```
+   - **Windows 10/11 (`x64-setup.exe`):** Grab `TelegramDrive-windows-v0.3.0-x64-setup.exe` from the [`desktop-v0.3.0` release](https://github.com/Mxxjid/telegramDrive/releases/tag/desktop-v0.3.0) and run the installer (per-user install, no admin UAC required, automatic Desktop & Start Menu shortcuts, and WebView2 bootstrapper if needed).
 2. **Create Your Personal Telegram API Keys (free, ~1 minute):**
    1. Open [https://my.telegram.org/apps](https://my.telegram.org/apps) and sign in with your Telegram account.
    2. Tap **API development tools** and create a new app (any app title & short name work).
