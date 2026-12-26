@@ -122,6 +122,7 @@ export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+  platform: string;
   releaseNotes: string;
   releaseUrl: string;
   assetName: string | null;

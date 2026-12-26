@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TelegramDrive",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.mxxjid.telegramdrive",
   "build": {
     "frontendDist": "../dist",
@@ -27,7 +27,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb"],
+    "targets": ["deb", "nsis"],
     "category": "Utility",
     "shortDescription": "Fast, zero-knowledge cloud drive powered by Telegram",
     "longDescription": "Turn Telegram into a fast, zero-knowledge, local-first cloud drive powered by a shared Rust MTProto engine.",
@@ -35,11 +35,21 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.ico",
       "icons/icon.png"
     ],
     "linux": {
       "deb": {
         "section": "utils"
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
       }
     }
   }

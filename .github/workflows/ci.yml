@@ -260,6 +260,65 @@ jobs:
           path: TelegramDrive-linux-v*-amd64.deb
           if-no-files-found: error
 
+  windows-exe:
+    needs: [changes, rust-check]
+    if: always() && needs.changes.outputs.desktop == 'true' && needs.rust-check.result == 'success'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Rust toolchain (Windows MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts for desktop
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install frontend dependencies and build
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install --no-audit --no-fund
+          }
+          npm run build
+
+      - name: Run desktop Rust unit tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Build Tauri v2 Windows NSIS installer
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npx tauri build --bundles nsis
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $exe = Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "ERROR: No NSIS *-setup.exe bundle produced!"
+            exit 1
+          }
+          $dest = Join-Path $env:GITHUB_WORKSPACE "TelegramDrive-windows-v$version-x64-setup.exe"
+          Copy-Item -Path $exe.FullName -Destination $dest -Force
+          Get-Item $dest | Select-Object Name, Length
+
+      - name: Upload Windows NSIS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-drive-windows-exe
+          path: TelegramDrive-windows-v*-x64-setup.exe
+          if-no-files-found: error
+
   publish-android-release:
     needs: [changes, android-apk]
     if: always() && needs.android-apk.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
@@ -294,8 +353,8 @@ jobs:
           fi
 
   publish-desktop-release:
-    needs: [changes, linux-deb]
-    if: always() && needs.linux-deb.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    needs: [changes, linux-deb, windows-exe]
+    if: always() && needs.linux-deb.result == 'success' && needs.windows-exe.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -309,19 +368,26 @@ jobs:
           name: telegram-drive-linux-deb
           path: release-assets
 
-      - name: Publish Linux Desktop GitHub Release
+      - name: Download Windows NSIS installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: telegram-drive-windows-exe
+          path: release-assets
+
+      - name: Publish Desktop GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           DESKTOP_VERSION="$(jq -r '.version' apps/desktop/package.json)"
           TAG="desktop-v${DESKTOP_VERSION}"
-          ASSET="release-assets/TelegramDrive-linux-v${DESKTOP_VERSION}-amd64.deb"
-          ls -lh "$ASSET"
+          DEB_ASSET="release-assets/TelegramDrive-linux-v${DESKTOP_VERSION}-amd64.deb"
+          EXE_ASSET="release-assets/TelegramDrive-windows-v${DESKTOP_VERSION}-x64-setup.exe"
+          ls -lh "$DEB_ASSET" "$EXE_ASSET"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" "$DEB_ASSET" "$EXE_ASSET" --clobber
           else
-            gh release create "$TAG" "$ASSET" \
+            gh release create "$TAG" "$DEB_ASSET" "$EXE_ASSET" \
               --title "Telegram Drive Desktop v${DESKTOP_VERSION}" \
-              --notes "Automated Linux amd64 .deb release build (${TAG}, Tauri v2)." \
+              --notes "Automated Linux amd64 .deb and Windows x64 NSIS setup.exe release builds (${TAG}, Tauri v2)." \
               --target "$GITHUB_SHA"
           fi
